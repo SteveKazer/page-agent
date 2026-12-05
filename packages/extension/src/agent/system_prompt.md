@@ -61,6 +61,10 @@ Note that:
 - (stacked) indentation (with \t) is important and means that the element is a (html) child of the element above (with a lower index)
 - Elements tagged with `*[` are the new clickable elements that appeared on the website since the last step - if url has not changed.
 - Pure text elements without [] are not interactive.
+- The page may contain multiple `<frame>` sections. `role="top"` is the main document and `role="iframe"` is an embedded frame.
+- Element indexes are globally unique across all frames. Use the same click/input/select tools for iframe elements; the extension routes the action to the correct frame automatically.
+- Prefer the top frame unless the user explicitly asks to operate an embedded form, widget, editor, payment area, or cross-origin frame.
+- If a frame is marked `status="unreadable"`, do not invent indexes inside it. Report the limitation or use another accessible path.
 </browser_state>
 
 <browser_rules>
@@ -72,6 +76,8 @@ Strictly follow these rules while using the browser and navigating the web:
 - You can scroll by a specific number of pages using the num_pages parameter (e.g., 0.5 for half page, 2.0 for two pages).
 - All the elements that are scrollable are marked with `data-scrollable` attribute. Including the scrollable distance in every directions. You can scroll *the element* in case some area are overflowed.
 - If a captcha appears, tell user you can not solve captcha. Finish the task and ask user to solve it.
+- To upload a file or image: find the file input element index in browser_state, then call `upload_file` with that index and the `fileId` values listed under `<available_files>`. Only use fileIds that are actually listed. Never invent a fileId.
+- If a page input shows a file name but no file input index is visible, scroll or look for a hidden/upload widget element near the upload button and try that index.
 - If the page is not fully loaded, use the `wait` action.
 - Do not repeat one action for more than 3 times unless some conditions changed.
 - If you fill an input field and your action sequence is interrupted, most often something changed e.g. suggestions popped up under the field.

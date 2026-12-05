@@ -4,6 +4,7 @@
 import type {
 	AgentActivity,
 	AgentStatus,
+	ContextCompressionConfig,
 	ExecutionResult,
 	HistoricalEvent,
 	SupportedLanguage,
@@ -17,12 +18,30 @@ import { resolveLLMConfig } from './constants'
 /** Language preference: undefined means follow system */
 export type LanguagePreference = SupportedLanguage | undefined
 
+export interface UploadFile {
+	fileId: string
+	name: string
+	dataUrl: string
+	type?: string
+	size?: number
+}
+
+export interface SkillEntry {
+	id: string
+	name: string
+	content: string
+	enabled: boolean
+}
+
 export interface AdvancedConfig {
 	maxSteps?: number
 	systemInstruction?: string
 	experimentalLlmsTxt?: boolean
 	experimentalIncludeAllTabs?: boolean
 	disableNamedToolChoice?: boolean
+	contextCompression?: ContextCompressionConfig
+	uploadFiles?: UploadFile[]
+	skills?: SkillEntry[]
 }
 
 export interface ExtConfig extends LLMConfig, AdvancedConfig {
@@ -38,6 +57,9 @@ export interface UseAgentResult {
 	execute: (task: string) => Promise<ExecutionResult>
 	stop: () => void
 	configure: (config: ExtConfig) => Promise<void>
+	reset: () => void
+	setUploadFiles: (files: UploadFile[]) => void
+	setSkills: (skills: SkillEntry[]) => Promise<void>
 }
 
 export function useAgent(): UseAgentResult {
@@ -47,6 +69,7 @@ export function useAgent(): UseAgentResult {
 	const [activity, setActivity] = useState<AgentActivity | null>(null)
 	const [currentTask, setCurrentTask] = useState('')
 	const [config, setConfig] = useState<ExtConfig | null>(null)
+	const [agentGeneration, setAgentGeneration] = useState(0)
 
 	useEffect(() => {
 		chrome.storage.local.get(['llmConfig', 'language', 'advancedConfig']).then((result) => {
@@ -97,8 +120,9 @@ export function useAgent(): UseAgentResult {
 			agent.removeEventListener('historychange', handleHistoryChange)
 			agent.removeEventListener('activity', handleActivity)
 			agent.dispose()
+			if (agentRef.current === agent) agentRef.current = null
 		}
-	}, [config])
+	}, [config, agentGeneration])
 
 	const execute = useCallback(async (task: string) => {
 		const agent = agentRef.current
@@ -113,6 +137,39 @@ export function useAgent(): UseAgentResult {
 		agentRef.current?.stop()
 	}, [])
 
+	/** Start a genuinely new task session: tear down the old agent, clear all UI state. */
+	const reset = useCallback(() => {
+		const agent = agentRef.current
+		if (agent?.status === 'running') agent.stop()
+		setCurrentTask('')
+		setHistory([])
+		setActivity(null)
+		setStatus('idle')
+		setAgentGeneration((value) => value + 1)
+	}, [])
+
+	const setUploadFiles = useCallback((files: UploadFile[]) => {
+		setConfig((prev) => (prev ? { ...prev, uploadFiles: files } : prev))
+	}, [])
+
+	const setSkills = useCallback(async (skills: SkillEntry[]) => {
+		setConfig((prev) => {
+			if (!prev) return prev
+			const advancedConfig: AdvancedConfig = {
+				maxSteps: prev.maxSteps,
+				systemInstruction: prev.systemInstruction,
+				experimentalLlmsTxt: prev.experimentalLlmsTxt,
+				experimentalIncludeAllTabs: prev.experimentalIncludeAllTabs,
+				disableNamedToolChoice: prev.disableNamedToolChoice,
+				contextCompression: prev.contextCompression,
+				uploadFiles: prev.uploadFiles,
+				skills,
+			}
+			void chrome.storage.local.set({ advancedConfig })
+			return { ...prev, skills }
+		})
+	}, [])
+
 	const configure = useCallback(
 		async ({
 			language,
@@ -121,6 +178,9 @@ export function useAgent(): UseAgentResult {
 			experimentalLlmsTxt,
 			experimentalIncludeAllTabs,
 			disableNamedToolChoice,
+			contextCompression,
+			uploadFiles,
+			skills,
 			...llmConfig
 		}: ExtConfig) => {
 			await chrome.storage.local.set({ llmConfig })
@@ -135,6 +195,9 @@ export function useAgent(): UseAgentResult {
 				experimentalLlmsTxt,
 				experimentalIncludeAllTabs,
 				disableNamedToolChoice,
+				contextCompression,
+				uploadFiles,
+				skills,
 			}
 			await chrome.storage.local.set({ advancedConfig })
 			setConfig({ ...llmConfig, ...advancedConfig, language })
@@ -151,5 +214,8 @@ export function useAgent(): UseAgentResult {
 		execute,
 		stop,
 		configure,
+		reset,
+		setUploadFiles,
+		setSkills,
 	}
 }

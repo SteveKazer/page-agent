@@ -1,0 +1,155 @@
+import type { AgentActivity, AgentStatus, HistoricalEvent } from '@page-agent/core'
+import {
+	BrainCircuit,
+	CheckCircle2,
+	ChevronDown,
+	CircleDashed,
+	Loader2,
+	MessageSquareText,
+	OctagonX,
+	Square,
+} from 'lucide-react'
+
+import { ActivityCard, EventCard } from '@/components/cards'
+import { cn } from '@/lib/utils'
+
+interface TaskRunCardProps {
+	task: string
+	status: AgentStatus
+	history: HistoricalEvent[]
+	activity: AgentActivity | null
+	maxSteps: number
+	expanded: boolean
+	onToggle: () => void
+}
+
+const statusText: Record<AgentStatus, string> = {
+	idle: '准备就绪',
+	running: '正在执行',
+	completed: '任务完成',
+	error: '执行失败',
+	stopped: '已停止',
+}
+
+export function TaskRunCard({
+	task,
+	status,
+	history,
+	activity,
+	maxSteps,
+	expanded,
+	onToggle,
+}: TaskRunCardProps) {
+	const steps = history.filter((event) => event.type === 'step')
+	const lastStep = steps.at(-1)
+	const compressed = history.some(
+		(event) => event.type === 'observation' && event.content.startsWith('Context compressed:')
+	)
+	const currentGoal =
+		lastStep?.type === 'step' ? lastStep.reflection.next_goal || '' : '正在理解任务与页面…'
+	const unlimited = !Number.isFinite(maxSteps)
+	const progress = status === 'completed' ? 100 : unlimited ? Math.min(92, 20 + steps.length * 6) : Math.min(95, (steps.length / maxSteps) * 100)
+
+	const StatusIcon =
+		status === 'running'
+			? Loader2
+			: status === 'completed'
+				? CheckCircle2
+				: status === 'error'
+					? OctagonX
+					: status === 'stopped'
+						? Square
+						: CircleDashed
+
+	return (
+		<section
+			className={cn(
+				'overflow-hidden rounded-2xl border bg-card shadow-sm transition-colors',
+				status === 'running' ? 'border-blue-500/30' : 'border-border'
+			)}
+		>
+			<button
+				type="button"
+				onClick={onToggle}
+				className="w-full cursor-pointer px-3 py-3 text-left transition-colors hover:bg-muted/40"
+				aria-expanded={expanded}
+			>
+				<div className="flex items-start gap-2.5">
+					<div
+						className={cn(
+							'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full',
+							status === 'running' && 'bg-blue-500/10 text-blue-500',
+							status === 'completed' && 'bg-emerald-500/10 text-emerald-500',
+							status === 'error' && 'bg-destructive/10 text-destructive',
+							status === 'stopped' && 'bg-muted text-muted-foreground'
+						)}
+					>
+						<StatusIcon
+							className={cn('size-3.5', status === 'running' && 'animate-spin')}
+						/>
+					</div>
+					<div className="min-w-0 flex-1">
+						<div className="flex items-center gap-2">
+							<span className="text-xs font-semibold">{statusText[status]}</span>
+							<span className="text-[10px] text-muted-foreground">
+								{unlimited ? `已执行 ${steps.length} 步` : `${steps.length}/${maxSteps} 步`}
+							</span>
+						</div>
+						<p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
+							{currentGoal}
+						</p>
+					</div>
+					<ChevronDown
+						className={cn(
+							'mt-1 size-4 shrink-0 text-muted-foreground transition-transform',
+							expanded && 'rotate-180'
+						)}
+					/>
+				</div>
+				<div className="mt-2.5 h-1 overflow-hidden rounded-full bg-muted">
+					<div
+						className={cn(
+							'h-full rounded-full transition-all duration-500',
+							status === 'error' ? 'bg-destructive' : 'bg-blue-500'
+						)}
+						style={{ width: `${Math.max(4, progress)}%` }}
+					/>
+				</div>
+			</button>
+
+			{expanded && (
+				<div className="border-t bg-muted/15 px-3 py-3">
+					<div className="mb-3 flex items-start gap-2 rounded-xl bg-background/80 p-2.5">
+						<MessageSquareText className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+						<p className="whitespace-pre-wrap text-[11px] leading-relaxed">{task}</p>
+					</div>
+
+					{compressed && (
+						<div className="mb-2 flex items-center gap-1.5 rounded-lg bg-violet-500/5 px-2 py-1.5 text-[10px] text-violet-600 dark:text-violet-400">
+							<BrainCircuit className="size-3" />
+							旧上下文已自动压缩，完整步骤仍保留在这里
+						</div>
+					)}
+
+					{history.length === 0 && status === 'running' && (
+						<div className="rounded-lg border border-dashed p-3 text-center text-[11px] text-muted-foreground">
+							正在分析页面并规划第一步…
+						</div>
+					)}
+
+					<div className="space-y-2">
+						{history.map((event, index) => (
+							<EventCard key={index} event={event} />
+						))}
+					</div>
+
+					{activity && (
+						<div className="mt-2">
+							<ActivityCard activity={activity} />
+						</div>
+					)}
+				</div>
+			)}
+		</section>
+	)
+}

@@ -10,6 +10,8 @@ export interface SessionRecord {
 	history: HistoricalEvent[]
 	status: 'completed' | 'error' | 'stopped'
 	createdAt: number
+	/** Soft-delete flag: removed from "recent", but still kept in full history. */
+	hidden?: boolean
 }
 
 interface PageAgentDB extends DBSchema {
@@ -47,11 +49,16 @@ export async function saveSession(
 	return record
 }
 
-/** List sessions, newest first */
+/** List all sessions (including soft-deleted), newest first */
 export async function listSessions(): Promise<SessionRecord[]> {
 	const db = await getDB()
 	const all = await db.getAllFromIndex('sessions', 'by-created')
 	return all.reverse()
+}
+
+/** List only sessions that are not soft-deleted, newest first */
+export async function listVisibleSessions(): Promise<SessionRecord[]> {
+	return (await listSessions()).filter((session) => !session.hidden)
 }
 
 export async function getSession(id: string): Promise<SessionRecord | undefined> {
@@ -59,11 +66,31 @@ export async function getSession(id: string): Promise<SessionRecord | undefined>
 	return db.get('sessions', id)
 }
 
+/** Soft delete: hide from recent list but keep in full history */
+export async function hideSession(id: string): Promise<void> {
+	const db = await getDB()
+	const record = await db.get('sessions', id)
+	if (record) {
+		await db.put('sessions', { ...record, hidden: true })
+	}
+}
+
+/** Restore a soft-deleted session */
+export async function unhideSession(id: string): Promise<void> {
+	const db = await getDB()
+	const record = await db.get('sessions', id)
+	if (record) {
+		await db.put('sessions', { ...record, hidden: false })
+	}
+}
+
+/** Hard delete a single session */
 export async function deleteSession(id: string): Promise<void> {
 	const db = await getDB()
 	await db.delete('sessions', id)
 }
 
+/** Hard delete all sessions */
 export async function clearSessions(): Promise<void> {
 	const db = await getDB()
 	await db.clear('sessions')

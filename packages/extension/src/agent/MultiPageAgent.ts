@@ -4,6 +4,7 @@ import { RemotePageController } from './RemotePageController'
 import { TabsController } from './TabsController'
 import SYSTEM_PROMPT from './system_prompt.md?raw'
 import { createTabTools } from './tabTools'
+import type { SkillEntry, UploadFile } from './useAgent'
 
 /** Detect user language from browser settings */
 function detectLanguage(): 'en-US' | 'zh-CN' {
@@ -14,6 +15,8 @@ function detectLanguage(): 'en-US' | 'zh-CN' {
 interface MultiPageAgentConfig extends AgentConfig {
 	includeInitialTab?: boolean
 	experimentalIncludeAllTabs?: boolean
+	skills?: SkillEntry[]
+	uploadFiles?: UploadFile[]
 }
 
 /**
@@ -36,6 +39,25 @@ export class MultiPageAgent extends PageAgentCore {
 			`Default working language: **${targetLanguage}**`
 		)
 
+		// Inject enabled skills as extra system instructions
+		const enabledSkills = (config.skills || []).filter((skill) => skill.enabled)
+		const skillsSection = enabledSkills.length
+			? `\n\n<skills>\nThe following user-defined skills are available. Follow them when relevant to the task:\n${enabledSkills
+					.map((skill) => `### ${skill.name}\n${skill.content}`)
+					.join('\n\n')}\n</skills>`
+			: ''
+
+		// List files the user attached for this task so the agent can upload them
+		const uploadFiles = config.uploadFiles || []
+		const filesSection = uploadFiles.length
+			? `\n\n<available_files>\nFiles the user has attached and that you may upload with the upload_file tool:\n${uploadFiles
+					.map(
+						(file) =>
+							`<file fileId="${file.fileId}" name="${file.name}" type="${file.type || 'application/octet-stream'}" size="${file.size ?? 0}" />`
+					)
+					.join('\n')}\n</available_files>`
+			: ''
+
 		const includeInitialTab = config.includeInitialTab ?? true
 		const experimentalIncludeAllTabs = config.experimentalIncludeAllTabs ?? false
 
@@ -57,7 +79,7 @@ export class MultiPageAgent extends PageAgentCore {
 			experimentalScriptExecutionTool: false,
 			pageController: pageController as any,
 			customTools: customTools,
-			customSystemPrompt: systemPrompt,
+			customSystemPrompt: systemPrompt + skillsSection + filesSection,
 
 			onBeforeTask: async (agent) => {
 				await tabsController.init(agent.task, { includeInitialTab, experimentalIncludeAllTabs })
@@ -81,6 +103,9 @@ export class MultiPageAgent extends PageAgentCore {
 				tabsController.dispose()
 			},
 		})
+
+		// Make attached files available to the upload_file tool at execution time
+		;(this as any).__availableFiles = uploadFiles
 
 		this.addEventListener('statuschange', () => {
 			const running = this.status === 'running'

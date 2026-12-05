@@ -4,7 +4,13 @@
  */
 
 export function handlePageControlMessage(
-	message: { type: 'PAGE_CONTROL'; action: string; payload: any; targetTabId: number },
+	message: {
+		type: 'PAGE_CONTROL'
+		action: string
+		payload: any
+		targetTabId: number
+		targetFrameId?: number
+	},
 	sender: chrome.runtime.MessageSender,
 	sendResponse: (response: unknown) => void
 ): true | undefined {
@@ -12,21 +18,38 @@ export function handlePageControlMessage(
 
 	const debug = console.debug.bind(console, `\x1b[90m${PREFIX}\x1b[0m`)
 
-	const { action, payload, targetTabId } = message
+	const { action, payload, targetTabId, targetFrameId } = message
 
 	if (action === 'get_my_tab_id') {
-		debug('get_my_tab_id', sender.tab?.id)
-		sendResponse({ tabId: sender.tab?.id || null })
+		debug('get_my_tab_id', sender.tab?.id, sender.frameId)
+		sendResponse({ tabId: sender.tab?.id || null, frameId: sender.frameId ?? 0 })
 		return
 	}
 
-	// proxy to content script
+	if (action === 'get_frames_browser_state') {
+		getFramesBrowserState(targetTabId)
+			.then(sendResponse)
+			.catch((error) => {
+				console.error(PREFIX, error)
+				sendResponse({
+					success: false,
+					error: error instanceof Error ? error.message : String(error),
+				})
+			})
+		return true
+	}
+
+	// proxy to the content script in the frame that owns the element index
 	chrome.tabs
-		.sendMessage(targetTabId, {
-			type: 'PAGE_CONTROL',
-			action,
-			payload,
-		})
+		.sendMessage(
+			targetTabId,
+			{
+				type: 'PAGE_CONTROL',
+				action,
+				payload,
+			},
+			{ frameId: targetFrameId ?? 0 }
+		)
 		.then((result) => {
 			sendResponse(result)
 		})
@@ -39,4 +62,164 @@ export function handlePageControlMessage(
 		})
 
 	return true // async response
+}
+
+interface FrameState {
+	frameId: number
+	parentFrameId: number
+	url: string
+	state: any
+	elementCount: number
+	indexOffset: number
+	error?: string
+}
+
+/**
+ * Build one globally indexed browser state across the top document and every
+ * readable frame. Each frame keeps its own PageController; the offset makes an
+ * element index unambiguous without relying on cross-origin DOM access.
+ */
+async function getFramesBrowserState(tabId: number) {
+	const frames = await chrome.webNavigation.getAllFrames({ tabId })
+	const readableFrames = (frames || [])
+		.filter((frame) => frame.frameId === 0 || !isRestrictedFrameUrl(frame.url))
+		.sort((a, b) => a.frameId - b.frameId || a.parentFrameId - b.parentFrameId)
+
+	// A freshly opened tab may not have its content script injected yet.
+	// Retry briefly so the first observation after navigation can still succeed.
+	const readFrameState = async (frameId: number, attempts = 3): Promise<any> => {
+		let last: any = null
+		for (let i = 0; i < attempts; i++) {
+			try {
+				const state = await chrome.tabs.sendMessage(
+					tabId,
+					{ type: 'PAGE_CONTROL', action: 'get_browser_state', payload: [] },
+					{ frameId }
+				)
+				if (state && state.success !== false) return state
+				last = state
+			} catch (error) {
+				last = error
+			}
+			if (i < attempts - 1) await new Promise((resolve) => setTimeout(resolve, 250))
+		}
+		return last
+	}
+
+	const results = await Promise.all(
+		readableFrames.map(async (frame): Promise<FrameState | null> => {
+			const state = await readFrameState(frame.frameId)
+			const failed =
+				!state || state.success === false || state instanceof Error || typeof state?.content !== 'string'
+			if (failed) {
+				return {
+					frameId: frame.frameId,
+					parentFrameId: frame.parentFrameId,
+					url: frame.url || '',
+					state: null,
+					elementCount: 0,
+					indexOffset: 0,
+					error:
+						(typeof state?.error === 'string' && state.error) ||
+						(state instanceof Error ? state.message : 'Frame is not readable'),
+				}
+			}
+			const elementCount = countIndexedElements(state.content || '')
+			return {
+				frameId: frame.frameId,
+				parentFrameId: frame.parentFrameId,
+				url: state.url || frame.url || '',
+				state,
+				elementCount,
+				indexOffset: 0,
+			}
+		})
+	)
+
+	let offset = 0
+	const frameStates: FrameState[] = []
+	for (const result of results) {
+		if (!result) continue
+		result.indexOffset = offset
+		offset += result.elementCount
+		frameStates.push(result)
+	}
+
+	const top = frameStates.find((frame) => frame.frameId === 0)
+	if (!top?.state) {
+		// Graceful degradation: return a readable, retryable placeholder instead of
+		// failing the whole task. The agent can then `wait` or navigate to a page.
+		return {
+			success: true,
+			url: top?.url || '',
+			title: '',
+			header:
+				'Frames detected: 0 readable. The top-level page is not readable yet — it may still be loading, or the current tab is not a normal web page.',
+			content:
+				'(empty page. The current page is not readable yet. If you just navigated, use wait a moment and observe again; if this tab is a browser/internal page, use open_new_tab to open a regular https:// page first.)',
+			footer: '',
+			frameCount: frameStates.length,
+			readableFrameCount: 0,
+			indexRanges: [],
+		}
+	}
+
+	const frameSections = frameStates.map((frame) => {
+		const role = frame.frameId === 0 ? 'top' : 'iframe'
+		const relation = frame.parentFrameId >= 0 ? ` parent_frame=${frame.parentFrameId}` : ''
+		if (!frame.state) {
+			return `<frame id="${frame.frameId}" role="${role}"${relation} url="${escapeXml(frame.url)}" status="unreadable">\n${escapeXml(frame.error || 'Frame is not readable')}\n</frame>`
+		}
+		const shifted = shiftElementIndexes(frame.state.content || '', frame.indexOffset)
+		const indexRange = frame.elementCount
+			? `${frame.indexOffset}-${frame.indexOffset + frame.elementCount - 1}`
+			: 'none'
+		return `<frame id="${frame.frameId}" role="${role}"${relation} url="${escapeXml(frame.url)}" status="ready" index_range="${indexRange}">\n${shifted}\n</frame>`
+	})
+
+	return {
+		...top.state,
+		header:
+			`Frames detected: ${frameStates.length} (${frameStates.filter((frame) => frame.state).length} readable). ` +
+			`Element indexes are globally unique across frames.\n\n` +
+			top.state.header,
+		content: frameSections.join('\n\n'),
+		frameCount: frameStates.length,
+		readableFrameCount: frameStates.filter((frame) => frame.state).length,
+		indexRanges: frameStates
+			.filter((frame) => frame.elementCount > 0)
+			.map((frame) => ({
+				frameId: frame.frameId,
+				url: frame.url,
+				start: frame.indexOffset,
+				end: frame.indexOffset + frame.elementCount - 1,
+			})),
+	}
+}
+
+function countIndexedElements(content: string): number {
+	const indexes = new Set<number>()
+	for (const match of content.matchAll(/(?:^|\n)\s*\*?\[(\d+)\]/g)) {
+		indexes.add(Number(match[1]))
+	}
+	return indexes.size
+}
+
+function shiftElementIndexes(content: string, offset: number): string {
+	if (!offset) return content
+	return content.replace(/(^|\n)(\s*)\*?\[(\d+)\]/g, (_match, lineStart, indent, index) => {
+		return `${lineStart}${indent}[${Number(index) + offset}]`
+	})
+}
+
+function isRestrictedFrameUrl(url: string): boolean {
+	return /^(about|chrome|edge|brave|opera|vivaldi|devtools|file|view-source):/i.test(url)
+}
+
+function escapeXml(value: string): string {
+	return value
+		.replaceAll('&', '&amp;')
+		.replaceAll('<', '&lt;')
+		.replaceAll('>', '&gt;')
+		.replaceAll('"', '&quot;')
 }

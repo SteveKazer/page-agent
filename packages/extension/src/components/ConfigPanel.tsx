@@ -42,6 +42,9 @@ export function ConfigPanel({ config, onSave, onClose }: ConfigPanelProps) {
 	const [disableNamedToolChoice, setDisableNamedToolChoice] = useState(
 		config?.disableNamedToolChoice ?? false
 	)
+	const [contextCompression, setContextCompression] = useState(
+		config?.contextCompression?.enabled ?? true
+	)
 	const [advancedOpen, setAdvancedOpen] = useState(false)
 	const [saving, setSaving] = useState(false)
 	const [userAuthToken, setUserAuthToken] = useState('')
@@ -61,6 +64,7 @@ export function ConfigPanel({ config, onSave, onClose }: ConfigPanelProps) {
 		setExperimentalLlmsTxt(config?.experimentalLlmsTxt ?? false)
 		setExperimentalIncludeAllTabs(config?.experimentalIncludeAllTabs ?? false)
 		setDisableNamedToolChoice(config?.disableNamedToolChoice ?? false)
+		setContextCompression(config?.contextCompression?.enabled ?? true)
 	}
 
 	// Poll for user auth token every second until found
@@ -108,6 +112,14 @@ export function ConfigPanel({ config, onSave, onClose }: ConfigPanelProps) {
 				experimentalLlmsTxt,
 				experimentalIncludeAllTabs,
 				disableNamedToolChoice,
+				contextCompression: {
+					enabled: contextCompression,
+					maxHistorySteps: 10,
+					keepRecentSteps: 4,
+					summaryMaxChars: 6000,
+				},
+				uploadFiles: config?.uploadFiles,
+				skills: config?.skills,
 			})
 		} finally {
 			setSaving(false)
@@ -282,14 +294,13 @@ export function ConfigPanel({ config, onSave, onClose }: ConfigPanelProps) {
 				<>
 					<div className="flex flex-col gap-1.5">
 						<label htmlFor="max-steps" className="text-xs text-muted-foreground">
-							Max Steps
+							最大步骤数（留空为无限制）
 						</label>
 						<Input
 							id="max-steps"
 							type="number"
-							placeholder="40"
+							placeholder="无限制"
 							min={1}
-							max={200}
 							value={maxSteps ?? ''}
 							onChange={(e) => setMaxSteps(e.target.value ? Number(e.target.value) : undefined)}
 							className="text-xs h-8 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [-moz-appearance:textfield]"
@@ -306,6 +317,11 @@ export function ConfigPanel({ config, onSave, onClose }: ConfigPanelProps) {
 							className="text-xs rounded-md border border-input bg-background px-3 py-2 resize-y min-h-[60px]"
 						/>
 					</div>
+
+					<label className="flex items-center justify-between cursor-pointer">
+						<span className="text-xs text-muted-foreground">自动压缩旧上下文（保留完整界面记录）</span>
+						<Switch checked={contextCompression} onCheckedChange={setContextCompression} />
+					</label>
 
 					<label className="flex items-center justify-between cursor-pointer">
 						<span className="text-xs text-muted-foreground">Disable named tool_choice</span>

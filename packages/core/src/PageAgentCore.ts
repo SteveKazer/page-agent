@@ -90,6 +90,9 @@ export class PageAgentCore extends EventTarget {
 	 */
 	#abortController = new AbortController()
 	#observations: string[] = []
+	/** Compacted prompt memory. The full history remains available to the UI. */
+	#contextSummary = ''
+	#compressedStepCount = 0
 
 	/** Resolves when the current run has fully settled. Awaited by `stop()`. */
 	#running: Promise<void> = Promise.resolve()
@@ -108,7 +111,7 @@ export class PageAgentCore extends EventTarget {
 	constructor(config: PageAgentCoreConfig) {
 		super()
 
-		this.config = { ...config, maxSteps: config.maxSteps ?? 40 }
+		this.config = { ...config, maxSteps: config.maxSteps ?? Number.POSITIVE_INFINITY }
 
 		this.#llm = new LLM(this.config)
 		this.tools = new Map(tools)
@@ -218,6 +221,8 @@ export class PageAgentCore extends EventTarget {
 
 		this.history = []
 		this.#observations = []
+		this.#contextSummary = ''
+		this.#compressedStepCount = 0
 		this.#states = { totalWaitTime: 0, lastURL: '', browserState: null }
 		this.#abortController = new AbortController()
 		const signal = this.#abortController.signal
@@ -267,6 +272,9 @@ export class PageAgentCore extends EventTarget {
 
 					this.#states.browserState = await this.pageController.getBrowserState()
 					await this.#handleObservations(step)
+
+					// Keep prompt growth bounded without discarding UI history.
+					this.#compactContextIfNeeded()
 
 					// assemble prompts
 
@@ -576,6 +584,56 @@ export class PageAgentCore extends EventTarget {
 		}
 	}
 
+	/**
+	 * Deterministically compact older steps into a bounded memory block.
+	 * This avoids an extra LLM call, works with every OpenAI-compatible provider,
+	 * and keeps the complete event history intact for rendering and export.
+	 */
+	#compactContextIfNeeded(): void {
+		const compression = this.config.contextCompression
+		if (compression?.enabled === false) return
+
+		const maxHistorySteps = Math.max(4, compression?.maxHistorySteps ?? 10)
+		const keepRecentSteps = Math.max(1, Math.min(compression?.keepRecentSteps ?? 4, maxHistorySteps - 1))
+		const summaryMaxChars = Math.max(500, compression?.summaryMaxChars ?? 6000)
+		const steps = this.history.filter((event): event is AgentStepEvent => event.type === 'step')
+
+		if (steps.length <= maxHistorySteps) return
+
+		const compactableCount = steps.length - keepRecentSteps
+		if (compactableCount <= this.#compressedStepCount) return
+
+		const newlyCompactable = steps.slice(this.#compressedStepCount, compactableCount)
+		const compactedLines: string[] = []
+
+		for (const [offset, event] of newlyCompactable.entries()) {
+			const stepNumber = this.#compressedStepCount + offset + 1
+			const goal = event.reflection.next_goal?.trim()
+			const memory = event.reflection.memory?.trim()
+			const evaluation = event.reflection.evaluation_previous_goal?.trim()
+			const output = event.action.output?.trim() || ''
+			compactedLines.push(
+				`Step ${stepNumber}: goal=${goal || '-'}; result=${output.slice(0, 240)}${
+					memory ? `; memory=${memory.slice(0, 320)}` : ''
+				}${evaluation ? `; evaluation=${evaluation.slice(0, 160)}` : ''}`
+			)
+		}
+
+		const existing = this.#contextSummary ? [this.#contextSummary] : []
+		const merged = [...existing, ...compactedLines].join('\n')
+		this.#contextSummary =
+			merged.length > summaryMaxChars ? merged.slice(-summaryMaxChars) : merged
+		this.#compressedStepCount = compactableCount
+
+		if (!this.history.some((event) => event.type === 'observation' && event.content.startsWith('Context compressed:'))) {
+			this.history.push({
+				type: 'observation',
+				content: `Context compressed: ${this.#compressedStepCount} older steps are represented by a bounded summary in the next prompt. UI history is unchanged.`,
+			})
+			this.#emitHistoryChange()
+		}
+	}
+
 	async #assembleUserPrompt(): Promise<string> {
 		const browserState = this.#states.browserState!
 
@@ -597,7 +655,10 @@ export class PageAgentCore extends EventTarget {
 		prompt += `${this.task}\n`
 		prompt += '</user_request>\n'
 		prompt += '<step_info>\n'
-		prompt += `Step ${stepCount + 1} of ${this.config.maxSteps} max possible steps\n`
+		const unlimitedSteps = !Number.isFinite(this.config.maxSteps)
+		prompt += unlimitedSteps
+			? `Step ${stepCount + 1} (no fixed step limit, keep working until the task is done)\n`
+			: `Step ${stepCount + 1} of ${this.config.maxSteps} max possible steps\n`
 		prompt += `Current time: ${new Date().toLocaleString()}\n`
 		prompt += '</step_info>\n'
 		prompt += '</agent_state>\n\n'
@@ -608,24 +669,30 @@ export class PageAgentCore extends EventTarget {
 
 		prompt += '<agent_history>\n'
 
-		let stepIndex = 0
-		for (const event of this.history) {
-			if (event.type === 'step') {
-				stepIndex++
-				prompt += `<step_${stepIndex}>\n`
-				prompt += `Evaluation of Previous Step: ${event.reflection.evaluation_previous_goal}\n`
-				prompt += `Memory: ${event.reflection.memory}\n`
-				prompt += `Next Goal: ${event.reflection.next_goal}\n`
-				prompt += `Action Results: ${event.action.output}\n`
-				prompt += `</step_${stepIndex}>\n`
-			} else if (event.type === 'observation') {
-				prompt += `<sys>${event.content}</sys>\n`
-			} else if (event.type === 'user_takeover') {
-				prompt += `<sys>User took over control and made changes to the page</sys>\n`
-			} else if (event.type === 'error') {
-				// Error events are mainly for panel rendering, not included in LLM context
-				// to avoid polluting the agent's reasoning with transient errors
-			}
+		if (this.#contextSummary) {
+			prompt += `<context_summary compressed_steps="${this.#compressedStepCount}">\n`
+			prompt += `${this.#contextSummary}\n`
+			prompt += '</context_summary>\n'
+		}
+
+		const steps = this.history.filter((event): event is AgentStepEvent => event.type === 'step')
+		const recentSteps = steps.slice(this.#compressedStepCount)
+		for (const [offset, event] of recentSteps.entries()) {
+			const stepNumber = this.#compressedStepCount + offset + 1
+			prompt += `<step_${stepNumber}>\n`
+			prompt += `Evaluation of Previous Step: ${event.reflection.evaluation_previous_goal}\n`
+			prompt += `Memory: ${event.reflection.memory}\n`
+			prompt += `Next Goal: ${event.reflection.next_goal}\n`
+			prompt += `Action Results: ${event.action.output}\n`
+			prompt += `</step_${stepNumber}>\n`
+		}
+
+		const observations = this.history.filter((event) => event.type === 'observation').slice(-12)
+		for (const event of observations) {
+			if (event.type === 'observation') prompt += `<sys>${event.content}</sys>\n`
+		}
+		if (this.history.some((event) => event.type === 'user_takeover')) {
+			prompt += '<sys>User took over control and made changes to the page</sys>\n'
 		}
 
 		prompt += '</agent_history>\n\n'

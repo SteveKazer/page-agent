@@ -5,12 +5,19 @@ import {
 	History,
 	RotateCcw,
 	Trash2,
+	Undo2,
 	XCircle,
 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
-import { type SessionRecord, clearSessions, deleteSession, listSessions } from '@/lib/db'
+import {
+	type SessionRecord,
+	clearSessions,
+	hideSession,
+	listSessions,
+	unhideSession,
+} from '@/lib/db'
 import { downloadHistoryExport } from '@/lib/history-export'
 
 function timeAgo(ts: number): string {
@@ -52,8 +59,14 @@ export function HistoryList({
 
 	const handleDelete = async (e: React.MouseEvent, id: string) => {
 		e.stopPropagation()
-		await deleteSession(id)
-		setSessions((prev) => prev.filter((s) => s.id !== id))
+		await hideSession(id)
+		setSessions((prev) => prev.map((s) => (s.id === id ? { ...s, hidden: true } : s)))
+	}
+
+	const handleRestore = async (e: React.MouseEvent, id: string) => {
+		e.stopPropagation()
+		await unhideSession(id)
+		setSessions((prev) => prev.map((s) => (s.id === id ? { ...s, hidden: false } : s)))
 	}
 
 	const handleExport = (e: React.MouseEvent, session: SessionRecord) => {
@@ -90,9 +103,10 @@ export function HistoryList({
 							setSessions([])
 						}}
 						className="text-[10px] text-muted-foreground hover:text-destructive cursor-pointer h-6 px-2"
+						title="Permanently delete all records"
 					>
 						<Trash2 className="size-3 mr-1" />
-						Clear All
+						清空全部
 					</Button>
 				)}
 			</header>
@@ -126,10 +140,12 @@ export function HistoryList({
 						role="button"
 						tabIndex={0}
 						onClick={() => onSelect(session.id)}
-						className="w-full text-left px-3 py-2.5 border-b hover:bg-muted/50 transition-colors cursor-pointer flex items-start gap-2 group"
+						className={`w-full text-left px-3 py-2.5 border-b hover:bg-muted/50 transition-colors cursor-pointer flex items-start gap-2 group ${session.hidden ? 'opacity-50' : ''}`}
 					>
 						{/* Status icon */}
-						{session.status === 'completed' ? (
+						{session.hidden ? (
+							<Undo2 className="size-3.5 text-muted-foreground shrink-0 mt-0.5" />
+						) : session.status === 'completed' ? (
 							<CheckCircle className="size-3.5 text-green-500 shrink-0 mt-0.5" />
 						) : (
 							<XCircle className="size-3.5 text-destructive shrink-0 mt-0.5" />
@@ -137,12 +153,30 @@ export function HistoryList({
 
 						{/* Content */}
 						<div className="flex-1 min-w-0">
-							<p className="text-xs font-medium truncate">{session.task}</p>
+							<p className="text-xs font-medium truncate">
+								{session.task}
+								{session.hidden && (
+									<span className="ml-1.5 text-[9px] font-normal text-muted-foreground">
+										(已从最近对话移除)
+									</span>
+								)}
+							</p>
 							<div className="flex items-center mt-0.5">
 								<p className="text-[10px] text-muted-foreground">
 									{timeAgo(session.createdAt)} · {session.history.length} steps
 								</p>
 								<div className="flex items-center gap-0.5 ml-auto opacity-0 group-hover:opacity-100 transition-opacity">
+									{session.hidden && (
+										<button
+											type="button"
+											onClick={(e) => handleRestore(e, session.id)}
+											className="p-0.5 text-muted-foreground hover:text-green-600 transition-colors cursor-pointer"
+											title="恢复到此列表"
+											aria-label={`Restore ${session.task}`}
+										>
+											<Undo2 className="size-3" />
+										</button>
+									)}
 									<button
 										type="button"
 										onClick={(e) => handleRerun(e, session.task)}
@@ -165,8 +199,8 @@ export function HistoryList({
 										type="button"
 										onClick={(e) => handleDelete(e, session.id)}
 										className="p-0.5 text-muted-foreground hover:text-destructive transition-colors cursor-pointer"
-										title="Delete history"
-										aria-label={`Delete history for ${session.task}`}
+										title="Remove from recent (kept in full history)"
+										aria-label={`Remove ${session.task} from recent`}
 									>
 										<Trash2 className="size-3" />
 									</button>

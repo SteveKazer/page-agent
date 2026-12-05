@@ -7,12 +7,27 @@ import type { PageAgentTool } from './tools'
 /** Supported UI languages */
 export type SupportedLanguage = 'en-US' | 'zh-CN'
 
+export interface ContextCompressionConfig {
+	/** Enable automatic compaction of old steps before building the next prompt. */
+	enabled?: boolean
+	/** Start compacting once the task has more than this many steps. @default 10 */
+	maxHistorySteps?: number
+	/** Number of newest steps to keep verbatim. @default 4 */
+	keepRecentSteps?: number
+	/** Maximum characters in the compacted memory block. @default 6000 */
+	summaryMaxChars?: number
+}
+
 export interface AgentConfig extends LLMConfig {
 	language?: SupportedLanguage
 
+	/** Automatic deterministic context compression; UI history stays complete. */
+	contextCompression?: ContextCompressionConfig
+
 	/**
 	 * Maximum number of steps the agent can take per task.
-	 * @default 40
+	 * Leave unset for unlimited steps (recommended).
+	 * @default Infinity (unlimited)
 	 */
 	maxSteps?: number
 

@@ -197,6 +197,36 @@ tools.set(
 	})
 )
 
+tools.set(
+	'upload_file',
+	tool({
+		description:
+			'Attach one or more files to a file input element (e.g. <input type="file"> or a drag-and-drop upload area). Provide the element index from browser_state and the files to upload. Available files are listed in browser_state under <available_files>; reference them by their fileId. Only use indexes of file-upload elements.',
+		inputSchema: z.object({
+			index: z.int().min(0).describe('Index of the file input element from browser_state'),
+			file_ids: z
+				.array(z.string())
+				.min(1)
+				.describe('The fileId values from <available_files> to attach, in order'),
+		}),
+		execute: async function (this: PageAgentCore, input) {
+			const available = (this as any).__availableFiles as
+				| Array<{ fileId: string; name: string; dataUrl: string; type?: string }>
+				| undefined
+			const chosen = (input.file_ids || [])
+				.map((id) => available?.find((f) => f.fileId === id))
+				.filter((f): f is { fileId: string; name: string; dataUrl: string; type?: string } => !!f)
+			if (!chosen.length) {
+				return '❌ No matching files found for the given file_ids. Check <available_files>.'
+			}
+			const result = await (this.pageController as any).uploadFile(
+				input.index,
+				chosen.map((f) => ({ name: f.name, dataUrl: f.dataUrl, type: f.type }))
+			)
+			return result.message
+		},
+	})
+)
+
 // @todo send_keys
-// @todo upload_file
 // @todo extract_structured_data

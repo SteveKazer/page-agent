@@ -7,11 +7,9 @@ export function initPageController() {
 	let pageController: PageController | null = null
 	let intervalID: number | null = null
 
-	const myTabIdPromise = chrome.runtime
+	const myIdentityPromise = chrome.runtime
 		.sendMessage({ type: 'PAGE_CONTROL', action: 'get_my_tab_id' })
-		.then((response) => {
-			return (response as { tabId: number | null }).tabId
-		})
+		.then((response) => response as { tabId: number | null; frameId: number })
 		.catch((error) => {
 			console.error('[RemotePageController.ContentScript]: Failed to get my tab id', error)
 			return null
@@ -35,7 +33,9 @@ export function initPageController() {
 		const isAgentRunning = (await chrome.storage.local.get('isAgentRunning')).isAgentRunning
 		const currentTabId = (await chrome.storage.local.get('currentTabId')).currentTabId
 
-		const shouldShowMask = isAgentRunning && agentInTouch && currentTabId === (await myTabIdPromise)
+		const identity = (await myIdentityPromise) ?? { tabId: null, frameId: -1 }
+		const shouldShowMask =
+			isAgentRunning && agentInTouch && currentTabId === identity.tabId && identity.frameId === 0
 
 		if (shouldShowMask) {
 			const pc = getPC()
@@ -82,7 +82,8 @@ export function initPageController() {
 			case 'scroll':
 			case 'scroll_horizontally':
 			case 'execute_javascript':
-				pc[methodName](...(payload || []))
+			case 'upload_file':
+				invokePageAction(pc, methodName, payload || [])
 					.then((result: any) => sendResponse(result))
 					.catch((error: any) =>
 						sendResponse({
@@ -101,6 +102,27 @@ export function initPageController() {
 
 		return true
 	})
+}
+
+/** Translate a global cross-frame index back to the local frame index. */
+function invokePageAction(pc: any, methodName: string, args: any[]): Promise<any> {
+	const meta = args.at(-1)
+	const indexOffset =
+		meta && typeof meta === 'object' && typeof meta.indexOffset === 'number' ? meta.indexOffset : 0
+	const localArgs = [...args]
+
+	if (['clickElement', 'inputText', 'selectOption', 'uploadFile'].includes(methodName)) {
+		localArgs[0] = Number(localArgs[0]) - indexOffset
+	}
+
+	if (methodName === 'scroll' || methodName === 'scrollHorizontally') {
+		const options = localArgs[0]
+		if (options && typeof options === 'object' && typeof options.index === 'number') {
+			localArgs[0] = { ...options, index: options.index - indexOffset }
+		}
+	}
+
+	return pc[methodName](...localArgs)
 }
 
 function getMethodName(action: string): string {
@@ -128,6 +150,8 @@ function getMethodName(action: string): string {
 			return 'scrollHorizontally' as const
 		case 'execute_javascript':
 			return 'executeJavascript' as const
+		case 'upload_file':
+			return 'uploadFile' as const
 
 		default:
 			return action

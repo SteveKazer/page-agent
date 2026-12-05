@@ -41,6 +41,38 @@ export function getElementByIndex(
 	return element
 }
 
+/**
+ * Attach one or more File objects to a file input and fire the input/change
+ * events so frameworks (React/Vue/etc.) observe the change. Falls back to a
+ * nearby hidden file input when the indexed element is a drag-drop wrapper.
+ */
+export async function uploadFileElement(element: HTMLElement, files: File[]): Promise<void> {
+	let target: HTMLInputElement | null = null
+
+	if (isInputElement(element) && element.type === 'file') {
+		target = element
+	} else {
+		const scope = element.parentElement ?? element
+		target =
+			(isInputElement(element) && element.type === 'file' ? element : null) ??
+			element.querySelector('input[type="file"]') ??
+			scope.querySelector('input[type="file"]')
+	}
+
+	if (!target) {
+		throw new Error('No <input type="file"> found for the selected element')
+	}
+	if (!files.length) {
+		throw new Error('No files provided to upload')
+	}
+
+	const transfer = new DataTransfer()
+	for (const file of files) transfer.items.add(file)
+	target.files = transfer.files
+	target.dispatchEvent(new Event('input', { bubbles: true }))
+	target.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
 let lastClickedElement: HTMLElement | null = null
 
 function blurLastClickedElement() {

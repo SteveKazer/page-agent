@@ -13,6 +13,7 @@ import {
 	scrollHorizontally,
 	scrollVertically,
 	selectOptionElement,
+	uploadFileElement,
 } from './actions'
 import * as dom from './dom'
 import type { FlatDomTree, InteractiveElementDomNode } from './dom/dom_tree/type'
@@ -308,6 +309,34 @@ export class PageController extends EventTarget {
 			return {
 				success: false,
 				message: `❌ Failed to select option: ${error}`,
+			}
+		}
+	}
+
+	/**
+	 * Attach files (data URLs) to a file input element by index.
+	 */
+	async uploadFile(index: number, files: Array<{ name: string; dataUrl: string; type?: string }>): Promise<ActionResult> {
+		try {
+			this.assertIndexed()
+			const element = getElementByIndex(this.selectorMap, index)
+			const elemText = this.elementTextMap.get(index)
+			const fileObjects = files.map((file) => {
+				const base64 = file.dataUrl.includes(',') ? file.dataUrl.slice(file.dataUrl.indexOf(',') + 1) : file.dataUrl
+				const binary = atob(base64)
+				const bytes = new Uint8Array(binary.length)
+				for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+				return new File([bytes], file.name, { type: file.type || 'application/octet-stream' })
+			})
+			await uploadFileElement(element, fileObjects)
+			return {
+				success: true,
+				message: `✅ Uploaded ${fileObjects.length} file(s) (${files.map((f) => f.name).join(', ')}) into element (${elemText ?? index}).`,
+			}
+		} catch (error) {
+			return {
+				success: false,
+				message: `❌ Failed to upload file: ${error}`,
 			}
 		}
 	}

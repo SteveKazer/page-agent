@@ -10,6 +10,7 @@ function sendMessage(message: {
 	type: 'PAGE_CONTROL'
 	action: string
 	targetTabId: number
+	targetFrameId?: number
 	payload?: any
 }): Promise<any> {
 	return chrome.runtime.sendMessage(message).catch((error) => {
@@ -25,6 +26,7 @@ function sendMessage(message: {
  */
 export class RemotePageController {
 	tabsController: TabsController
+	private indexRanges: Array<{ frameId: number; url: string; start: number; end: number }> = []
 
 	constructor(tabsController: TabsController) {
 		this.tabsController = tabsController
@@ -71,11 +73,14 @@ export class RemotePageController {
 				footer: '',
 			}
 		} else {
-			browserState = await sendMessage({
+			const frameState = await sendMessage({
 				type: 'PAGE_CONTROL',
-				action: 'get_browser_state',
+				action: 'get_frames_browser_state',
 				targetTabId: this.currentTabId,
 			})
+			if (frameState?.success === false) throw new Error(frameState.error || 'Failed to read page frames')
+			browserState = frameState
+			this.indexRanges = frameState?.indexRanges || []
 		}
 
 		const sum = await this.tabsController.summarizeTabs()
@@ -125,6 +130,10 @@ export class RemotePageController {
 		return this.remoteCallDomAction('select_option', args)
 	}
 
+	async uploadFile(...args: any[]): Promise<DomActionReturn> {
+		return this.remoteCallDomAction('upload_file', args)
+	}
+
 	async scroll(...args: any[]): Promise<DomActionReturn> {
 		return this.remoteCallDomAction('scroll', args)
 	}
@@ -155,11 +164,20 @@ export class RemotePageController {
 			}
 		}
 
+		const elementIndex = getActionElementIndex(action, payload)
+		const range =
+			elementIndex === null
+				? undefined
+				: this.indexRanges.find((item) => elementIndex >= item.start && elementIndex <= item.end)
+		const targetPayload =
+			range && elementIndex !== null ? [...payload, { indexOffset: range.start }] : payload
+
 		return sendMessage({
 			type: 'PAGE_CONTROL',
 			action: action,
 			targetTabId: this.currentTabId!,
-			payload,
+			targetFrameId: range?.frameId ?? 0,
+			payload: targetPayload,
 		})
 	}
 }
@@ -167,6 +185,16 @@ export class RemotePageController {
 interface DomActionReturn {
 	success: boolean
 	message: string
+}
+
+function getActionElementIndex(action: string, payload: any[]): number | null {
+	if (['click_element', 'input_text', 'select_option', 'upload_file'].includes(action)) {
+		return typeof payload[0] === 'number' ? payload[0] : null
+	}
+	if (action === 'scroll' || action === 'scroll_horizontally') {
+		return typeof payload[0]?.index === 'number' ? payload[0].index : null
+	}
+	return null
 }
 
 /**
