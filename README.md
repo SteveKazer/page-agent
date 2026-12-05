@@ -1,113 +1,135 @@
-# Page Agent
+# Page Agent · SteveKazer Fork
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://page-agent.github.io/assets/readme/banner-dark.png">
-  <img alt="Page Agent Banner" src="https://page-agent.github.io/assets/readme/banner-light.png">
-</picture>
+个人定制版，基于 [alibaba/page-agent](https://github.com/alibaba/page-agent)。
+目标很简单：把浏览器自动化从"一次性对话"变成**可复用的工作流**，同时让 Agent 的操作更可见、更可控。
 
-[![CI](https://img.shields.io/github/actions/workflow/status/alibaba/page-agent/main-ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/alibaba/page-agent/actions/workflows/main-ci.yml)
-[![npm](https://img.shields.io/npm/v/page-agent?style=flat-square&label=npm)](https://www.npmjs.com/package/page-agent)
-[![downloads](https://img.shields.io/npm/dt/page-agent?style=flat-square)](https://www.npmjs.com/package/page-agent)
-[![Minzipped bundle size (excluding Zod)](https://deno.bundlejs.com/?q=page-agent&config=%7B%22esbuild%22%3A%7B%22external%22%3A%5B%22zod%22%5D%7D%7D&badge&badge-style=flat-square)](https://bundlejs.com/?q=page-agent&config=%7B%22esbuild%22%3A%7B%22external%22%3A%5B%22zod%22%5D%7D%7D 'Minified + gzip size, excluding the Zod peer dependency')
-[![license](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](https://opensource.org/licenses/MIT)
-[![typescript](https://img.shields.io/badge/%3C%2F%3E-typescript-blue?style=flat-square)](http://www.typescriptlang.org/)
-[![Chrome Web Store Rating](https://img.shields.io/chrome-web-store/rating/akldabonmimlicnjlflnapfeklbfemhj?style=flat-square&label=chrome%20rating)](https://chromewebstore.google.com/detail/page-agent-ext/akldabonmimlicnjlflnapfeklbfemhj)
-[![GitHub stars](https://img.shields.io/github/stars/alibaba/page-agent.svg)](https://github.com/alibaba/page-agent)
+A personal fork of [alibaba/page-agent](https://github.com/alibaba/page-agent).
+The goal: turn browser automation from a one-off chat into **reusable workflows**, with visible and controllable actions.
 
-The GUI Agent Living in Your Webpage. One script gives any web page its own AI agent.
-
-<a href="https://trendshift.io/repositories/22551?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-22551" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/22551" alt="alibaba%2Fpage-agent | Trendshift" width="180"/></a>
-
-🌐 **English** | [中文](./docs/README-zh.md)
-
-<a href="https://alibaba.github.io/page-agent/" target="_blank"><b>🚀 Demo</b></a> | <a href="https://alibaba.github.io/page-agent/docs/introduction/overview" target="_blank"><b>📖 Docs</b></a> | <a href="https://news.ycombinator.com/item?id=47264138" target="_blank"><b>📢 HN Discussion</b></a> | <a href="https://x.com/simonluvramen" target="_blank"><b>𝕏 Follow on X</b></a>
-
-<!-- demo video -->
-
-[![Watch the demo](https://page-agent.github.io/assets/readme/poster.jpg)](https://github.com/user-attachments/assets/a1f2eae2-13fb-4aae-98cf-a3fc1620a6c2)
+[![Fork](https://img.shields.io/badge/fork-alibaba%2Fpage--agent-blue?style=flat-square)](https://github.com/alibaba/page-agent)
+[![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
+[![Version](https://img.shields.io/badge/version-1.13.0-orange?style=flat-square)](https://github.com/SteveKazer/page-agent/releases/tag/v1.13.0)
 
 ---
 
-## ✨ Features
+## 本 Fork 的亮点 / Highlights of this fork
 
-- **🎯 Easy integration**
-    - No need for `browser extension` / `python` / `headless browser`.
-    - Just in-page javascript. Everything happens in your web page.
-- **📖 Text-based DOM manipulation**
-    - No screenshots. No multi-modal LLMs or special permissions needed.
-- **🧠 Bring your own LLMs**
-    - Works with most mainstream models, including locally deployed ones. See [supported models](https://alibaba.github.io/page-agent/docs/features/models).
-- **🐙 Optional [chrome extension](https://alibaba.github.io/page-agent/docs/features/chrome-extension) for multi-page tasks.**
-    - And an [MCP Server (Beta)](https://alibaba.github.io/page-agent/docs/features/mcp-server) to control it from outside
+### 中文
 
-## 💡 Use Cases
+- **任务型侧边栏**：任务上方实时显示已用时（天 / 时 / 分 / 秒）；执行过程默认自动收起，完成后只展示结果，需要细节时再手动展开。
+- **智能标签页跟随**：点击页面按钮或链接打开的新标签页，会自动加入当前任务组、切换为活动页，并聚焦到新标签页所在的窗口，任务继续执行。
+- **不主动乱开标签页**：只有任务里明确出现"新标签页 / 新窗口 / 打开网址"时，Agent 才允许新建标签页；其余情况一律在当前页操作。
+- **工作流技能**：任务完成后可一键"保存为工作流"，自动把执行步骤总结成可复用技能；同类任务只需微调关键词。
+- **内置技能**：总结页面、填写表单、识别 iframe、打开网页、采集链接，均以技能形式存在，可在技能库编辑或禁用。
+- **iframe 自动化**：支持跨 iframe 识别与操作元素，这是本 Fork 的起点能力。
+- **更自然的 AI 光标**：标准箭头形状，尺寸缩小到 58px，点击时有按压与涟漪反馈。
+- **防重复、防跑偏**：输入后必须立即提交；相同动作重复会被检测并警告；上下文过长时自动压缩，减少无效循环。
+- **宽窗口模式**：侧边栏宽度由 Chrome 控制，额外提供 460px 独立窗口入口，适合长时间操作。
 
-- **SaaS AI Copilot** — Ship an AI copilot in your product in lines of code. No backend rewrite.
-- **Smart Form Filling** — Turn 20-click workflows into one sentence. Perfect for ERP, CRM, and admin systems.
-- **Accessibility** — Make any web app accessible through natural language. Voice commands, screen readers, zero barrier.
-- **Multi-page Agent** — Extend your own web agent's reach across browser tabs via the [Chrome extension](https://alibaba.github.io/page-agent/docs/features/chrome-extension).
-- **MCP** - Allow your agent clients to control your browser.
+### English
 
-## 🚀 Quick Start
+- **Task-focused sidebar**: live elapsed time (days / hours / minutes / seconds); the execution process auto-collapses and only the result is shown when finished. Expand manually when you need details.
+- **Smart tab following**: tabs opened by clicking a page button or link automatically join the current task group, become active, and focus their window. The task keeps running there.
+- **No unsolicited new tabs**: the Agent may open a new tab only when the task explicitly mentions "new tab / new window / open URL". Otherwise it stays on the current page.
+- **Workflow skills**: save a finished task as a reusable workflow with one click. The executed steps are summarized into a skill, so similar tasks only need small keyword changes.
+- **Built-in skills**: summarize page, fill form, detect iframe, open website, collect links. All are editable or can be disabled in the skill library.
+- **iframe automation**: recognize and operate elements across iframes. This is the starting capability of this fork.
+- **Natural AI cursor**: a standard arrow at 58px with press and ripple feedback.
+- **Anti-loop and anti-drift**: submit immediately after typing; repeated identical actions are detected and warned; long context is compressed automatically to reduce wasted loops.
+- **Wide window mode**: Chrome controls the side-panel width, so a 460px standalone window entry is provided for long sessions.
 
-### One-line integration
+---
 
-Fastest way to try PageAgent with our free Demo LLM:
+## 更新日志 / Changelog
 
-```html
-<script
-    src="https://cdn.jsdelivr.net/npm/page-agent@1.13.0/dist/iife/page-agent.demo.js"
-    crossorigin="anonymous"
-></script>
+每次发布更新时，在下方按版本追加**中英双语**条目，只记录**新增**与**修复**。
 
-<!-- China CDN mirror if you can't access jsDelivr -->
-<!-- https://registry.npmmirror.com/page-agent/1.13.0/files/dist/iife/page-agent.demo.js -->
-```
+For every release, append a **bilingual** entry below. Only **Added** and **Fixed** are recorded.
 
-> **⚠️ For technical evaluation only.** This demo CDN uses our free [testing LLM API](https://alibaba.github.io/page-agent/docs/features/models#free-testing-api). By using it, you agree to its [terms](https://github.com/alibaba/page-agent/blob/main/docs/terms-and-privacy.md).
->
-> Add `?autoInit=false` to load the script without creating the demo agent automatically. You can then instantiate it with `new window.PageAgent(...)` and your own LLMs.
+### v1.13.0 — 2026-12-05
 
-### NPM Installation
+#### 新增 / Added
+
+- 任务卡显示已用时（天 / 时 / 分 / 秒），执行过程默认收起，完成后只展示结果。
+- 任务完成后可"保存为工作流"，自动总结步骤并生成可复用技能。
+- 新增 5 个内置技能，替代原先的快捷任务。
+- 点击页面打开的新标签页会自动加入当前任务组、切换为活动页并聚焦所在窗口。
+- 新增 460px 独立宽窗口入口。
+- 新增重复动作检测，以及"输入后立即提交"的约束。
+- 新增 iframe 内元素识别与操作能力。
+
+- Task card shows live elapsed time (days / hours / minutes / seconds); the process auto-collapses and only the result is shown when finished.
+- Save a finished task as a workflow; executed steps are summarized into a reusable skill.
+- Five built-in skills replace the previous quick tasks.
+- Tabs opened by page clicks automatically join the current task group, become active, and focus their window.
+- Added a 460px standalone wide-window entry.
+- Added repeated-action detection and an "input then submit immediately" constraint.
+- Added element recognition and interaction inside iframes.
+
+#### 修复 / Fixed
+
+- 修复 AI 光标旋转导致的箭头变形，并将尺寸调整为 58px。
+- 修复 Agent 反复输入同一内容却不点击提交的问题。
+- 修复点击链接打开新标签页后，Agent 仍停留在旧标签页的问题。
+- 修复任务过程无法自动收起、结束后仍展示冗长过程的问题。
+- 修复"快捷任务"与"技能"概念混淆的问题：原快捷任务改为内置技能。
+
+- Fixed the deformed arrow caused by cursor rotation, and reduced the cursor to 58px.
+- Fixed the Agent repeatedly typing the same content without submitting.
+- Fixed the Agent staying on the old tab after a link opened a new tab.
+- Fixed the process not auto-collapsing, and the long process still being shown after completion.
+- Fixed the confusion between "quick tasks" and "skills": quick tasks are now built-in skills.
+
+---
+
+## 与上游差异 / Diff vs upstream
+
+- 基线 / Base: `alibaba/page-agent` @ `d8dd334` (v1.12.4)
+- 本 Fork / This fork: `v1.13.0`
+- 代码改动 / Code changes: **39 files, +1801 / −238**（不含本 README / excluding this README）
+- 完整对比 / Full compare:
+  https://github.com/SteveKazer/page-agent/compare/d8dd334...v1.13.0
+
+---
+
+## 安装 / Install
 
 ```bash
-npm install page-agent
+git clone https://github.com/SteveKazer/page-agent.git
+cd page-agent
+npm install
+npm run build:ext
 ```
 
-```javascript
-import { PageAgent } from 'page-agent'
+然后打开 `chrome://extensions`，开启开发者模式，加载未打包扩展，选择 `packages/extension/.output/chrome-mv3`。
+也可以直接使用构建好的压缩包：`packages/extension/.output/page-agent-ext-1.13.0-chrome.zip`。
 
-const agent = new PageAgent({
-    model: 'qwen3.8-flash',
-    baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    apiKey: 'YOUR_API_KEY',
-    language: 'en-US',
-})
+Then open `chrome://extensions`, enable Developer mode, choose "Load unpacked", and select `packages/extension/.output/chrome-mv3`.
+You can also use the built zip: `packages/extension/.output/page-agent-ext-1.13.0-chrome.zip`.
 
-await agent.execute('Click the login button')
-```
+环境要求 / Requirements: Node `^22.22.1 || ^24.0.0 || >=26`, npm `^11.6.3`.
 
-For more programmatic usage, see [📖 Documentations](https://alibaba.github.io/page-agent/docs/introduction/overview).
+---
 
-## 🤝 Contributing
+## Fork 说明 / About this fork
 
-We welcome contributions from the community! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines and [docs/developer-guide.md](docs/developer-guide.md) for local development workflows.
+- 本仓库是 [alibaba/page-agent](https://github.com/alibaba/page-agent) 的个人 Fork，遵循 MIT 协议。
+- 原始版权归 Alibaba Group 及原作者所有；本 Fork 仅包含个人增强，与阿里巴巴无隶属关系。
+- 上游功能的官方文档、Issue 与 PR 请前往原仓库。
+- 如需向上游贡献，请回到 [alibaba/page-agent](https://github.com/alibaba/page-agent)。
 
-Built something cool with PageAgent? Share it in [Show and Tell](https://github.com/alibaba/page-agent/discussions/categories/show-and-tell). 🙌
+- This repository is a personal fork of [alibaba/page-agent](https://github.com/alibaba/page-agent), licensed under MIT.
+- Original copyright belongs to Alibaba Group and the original authors. This fork only contains personal enhancements and is not affiliated with Alibaba.
+- For upstream documentation, issues, and pull requests, please visit the original repository.
+- To contribute upstream, please go to [alibaba/page-agent](https://github.com/alibaba/page-agent).
 
-Please read the [maintainer's note](https://github.com/alibaba/page-agent/issues/349) on principles and current state.
-
-Contributions generated entirely by **bots or AI** without substantial human involvement will **not be accepted**.
-
-## ⚖️ License
+## 许可 / License
 
 [MIT License](LICENSE)
 
-## 👏 Acknowledgments
+## 致谢 / Acknowledgments
 
 This project builds upon the excellent work of **[`browser-use`](https://github.com/browser-use/browser-use)**.
-
-`PageAgent` is designed for **client-side web enhancement**, not server-side automation.
 
 ```
 DOM processing components and prompt are derived from browser-use:
@@ -115,10 +137,4 @@ DOM processing components and prompt are derived from browser-use:
 Browser Use <https://github.com/browser-use/browser-use>
 Copyright (c) 2024 Gregor Zunic
 Licensed under the MIT License
-
-We gratefully acknowledge the browser-use project and its contributors for their
-excellent work on web automation and DOM interaction patterns that helped make
-this project possible.
 ```
-
-**⭐ Star this repo if you find PageAgent helpful!**
