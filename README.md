@@ -86,7 +86,8 @@ For every release, append a **bilingual** entry below. Only **Added** and **Fixe
 
 - 基线 / Base: `alibaba/page-agent` @ `d8dd334` (v1.12.4)
 - 本 Fork / This fork: `v1.13.0`
-- 代码改动 / Code changes: **39 files, +1801 / −238**（不含本 README / excluding this README）
+- 代码改动 / Code changes: **38 files, +1799 / −236**（不含 README / excluding README）
+- 含 README 的完整改动 / Full diff including README: **39 files, +1893 / −314**
 - 完整对比 / Full compare:
   https://github.com/SteveKazer/page-agent/compare/d8dd334...v1.13.0
 
