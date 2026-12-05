@@ -29,6 +29,7 @@ export function SkillsPanel({ skills, onSave, onClose }: SkillsPanelProps) {
 			{
 				id: crypto.randomUUID(),
 				name: `新技能 ${prev.length + 1}`,
+				task: '',
 				content: EXAMPLE_SKILL,
 				enabled: true,
 			},
@@ -72,13 +73,21 @@ export function SkillsPanel({ skills, onSave, onClose }: SkillsPanelProps) {
 					disabled={saving}
 					className="h-7 cursor-pointer text-[10px]"
 				>
-					{saving ? '保存中…' : <><Save className="mr-1 size-3" />保存</>}
+					{saving ? (
+						'保存中…'
+					) : (
+						<>
+							<Save className="mr-1 size-3" />
+							保存
+						</>
+					)}
 				</Button>
 			</header>
 
 			<div className="flex-1 space-y-3 overflow-y-auto p-3">
 				<p className="rounded-lg bg-muted/50 p-2.5 text-[10px] leading-relaxed text-muted-foreground">
-					技能是一段可复用的指令文档。启用后会在任务执行时注入到 Agent 的系统提示中，指导它按你的规范工作。
+					工作流 = 任务指令 + 执行步骤。点击左侧技能会用「任务指令」发起任务，执行步骤会注入到 Agent
+					系统提示中，指导它按你的流程操作。启用后才会出现在左侧列表。
 				</p>
 
 				{draft.length === 0 && (
@@ -110,6 +119,12 @@ export function SkillsPanel({ skills, onSave, onClose }: SkillsPanelProps) {
 								<Trash2 className="size-3.5" />
 							</Button>
 						</div>
+						<Input
+							value={skill.task ?? ''}
+							onChange={(e) => updateSkill(skill.id, { task: e.target.value })}
+							className="mt-2 h-8 text-xs"
+							placeholder="任务指令，例如：在百度搜索“关键词”并打开第一条结果"
+						/>
 						<textarea
 							value={skill.content}
 							onChange={(e) => updateSkill(skill.id, { content: e.target.value })}

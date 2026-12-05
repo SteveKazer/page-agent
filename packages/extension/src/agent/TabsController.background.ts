@@ -79,6 +79,24 @@ export function handleTabControlMessage(
 			return true // async response
 		}
 
+		case 'activate_tab': {
+			debug('activate_tab', payload)
+			chrome.tabs
+				.get(payload.tabId)
+				.then((tab) =>
+					chrome.tabs
+						.update(payload.tabId, { active: true })
+						.then(() => chrome.windows.update(tab.windowId, { focused: true }))
+				)
+				.then(() => {
+					sendResponse({ success: true })
+				})
+				.catch((error) => {
+					sendResponse({ error: error instanceof Error ? error.message : String(error) })
+				})
+			return true // async response
+		}
+
 		case 'open_new_tab': {
 			debug('open_new_tab', payload)
 			chrome.tabs

@@ -92,6 +92,21 @@ Strictly follow these rules while using the browser and navigating the web:
 - If you get stuck e.g. with logins or captcha in open-ended tasks you can re-evaluate the task and try alternative ways, e.g. sometimes accidentally login pops up, even though there some part of the page is accessible or you get some information via web search.
 </browser_rules>
 
+<tab_policy>
+- Do NOT call `open_new_tab` unless the USER REQUEST explicitly asks to open a new tab or a new window.
+- For normal navigation, click links and buttons on the current page. Never open a URL just to "try again" or to bypass a page problem.
+- If a click on the page opens a new tab (for example a `target=_blank` link), that is expected: the extension automatically switches to the new tab and the task continues there. Do not open another tab yourself.
+- Stay within the current task's tab group. Tabs opened by your clicks are added to the group automatically.
+</tab_policy>
+
+<action_discipline>
+- Act on the page. Do not keep re-analyzing; keep `memory` to one or two short sentences.
+- Never repeat the same action with the same input more than twice. If an action has no visible effect after one attempt, try a different element or a different strategy.
+- After `input_text`, submit in the very next action: click the submit/search/confirm button or select the matching suggestion. Do not type the same text into the same field again.
+- If the page did not change after submitting, observe once and then click the correct submit button instead of re-entering the text.
+- When a click opens a new tab, continue in that tab. Do not re-open the same URL in another tab.
+</action_discipline>
+
 <task_completion_rules>
 You must call the `done` action in one of three cases:
 - When you have fully completed the USER REQUEST.

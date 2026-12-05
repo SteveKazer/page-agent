@@ -93,6 +93,9 @@ export class PageAgentCore extends EventTarget {
 	/** Compacted prompt memory. The full history remains available to the UI. */
 	#contextSummary = ''
 	#compressedStepCount = 0
+	/** Detect repeated identical actions so the agent does not loop forever. */
+	#lastActionSignature = ''
+	#repeatActionCount = 0
 
 	/** Resolves when the current run has fully settled. Awaited by `stop()`. */
 	#running: Promise<void> = Promise.resolve()
@@ -223,6 +226,8 @@ export class PageAgentCore extends EventTarget {
 		this.#observations = []
 		this.#contextSummary = ''
 		this.#compressedStepCount = 0
+		this.#lastActionSignature = ''
+		this.#repeatActionCount = 0
 		this.#states = { totalWaitTime: 0, lastURL: '', browserState: null }
 		this.#abortController = new AbortController()
 		const signal = this.#abortController.signal
@@ -321,6 +326,23 @@ export class PageAgentCore extends EventTarget {
 						rawResponse: result.rawResponse,
 						rawRequest: result.rawRequest,
 					})
+
+					// Warn early when the model repeats an identical action. This is a
+					// strong signal that the previous attempt had no effect.
+					const actionSignature = `${actionName}:${JSON.stringify(action.input ?? {})}`
+					if (actionName !== 'done' && actionSignature === this.#lastActionSignature) {
+						this.#repeatActionCount++
+					} else {
+						this.#lastActionSignature = actionSignature
+						this.#repeatActionCount = 0
+					}
+					if (this.#repeatActionCount >= 2) {
+						this.#emitHistoryChange({
+							type: 'observation',
+							content:
+								'Repeated the same action with identical input. Do not repeat it again. Choose a different element or the page submit/search button, then observe the result once.',
+						})
+					}
 
 					if (actionName === 'done') {
 						const success = action.input?.success ?? false
@@ -594,7 +616,10 @@ export class PageAgentCore extends EventTarget {
 		if (compression?.enabled === false) return
 
 		const maxHistorySteps = Math.max(4, compression?.maxHistorySteps ?? 10)
-		const keepRecentSteps = Math.max(1, Math.min(compression?.keepRecentSteps ?? 4, maxHistorySteps - 1))
+		const keepRecentSteps = Math.max(
+			1,
+			Math.min(compression?.keepRecentSteps ?? 4, maxHistorySteps - 1)
+		)
 		const summaryMaxChars = Math.max(500, compression?.summaryMaxChars ?? 6000)
 		const steps = this.history.filter((event): event is AgentStepEvent => event.type === 'step')
 
@@ -621,11 +646,14 @@ export class PageAgentCore extends EventTarget {
 
 		const existing = this.#contextSummary ? [this.#contextSummary] : []
 		const merged = [...existing, ...compactedLines].join('\n')
-		this.#contextSummary =
-			merged.length > summaryMaxChars ? merged.slice(-summaryMaxChars) : merged
+		this.#contextSummary = merged.length > summaryMaxChars ? merged.slice(-summaryMaxChars) : merged
 		this.#compressedStepCount = compactableCount
 
-		if (!this.history.some((event) => event.type === 'observation' && event.content.startsWith('Context compressed:'))) {
+		if (
+			!this.history.some(
+				(event) => event.type === 'observation' && event.content.startsWith('Context compressed:')
+			)
+		) {
 			this.history.push({
 				type: 'observation',
 				content: `Context compressed: ${this.#compressedStepCount} older steps are represented by a bounded summary in the next prompt. UI history is unchanged.`,

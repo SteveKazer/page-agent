@@ -43,7 +43,10 @@ export class MultiPageAgent extends PageAgentCore {
 		const enabledSkills = (config.skills || []).filter((skill) => skill.enabled)
 		const skillsSection = enabledSkills.length
 			? `\n\n<skills>\nThe following user-defined skills are available. Follow them when relevant to the task:\n${enabledSkills
-					.map((skill) => `### ${skill.name}\n${skill.content}`)
+					.map(
+						(skill) =>
+							`### ${skill.name}\n${skill.task ? `Task template: ${skill.task}\n` : ''}${skill.content}`
+					)
 					.join('\n\n')}\n</skills>`
 			: ''
 
@@ -82,6 +85,20 @@ export class MultiPageAgent extends PageAgentCore {
 			customSystemPrompt: systemPrompt + skillsSection + filesSection,
 
 			onBeforeTask: async (agent) => {
+				// Only expose open_new_tab when the user explicitly asked for a new tab/window.
+				// Page clicks that open tabs are handled automatically by TabsController.syncTabs.
+				const wantsNewTab =
+					/(新标签页|新标签|新窗口|新开|打开.{0,8}(标签页|窗口)|https?:\/\/|new\s+tab|new\s+window|open\s+(a\s+)?(new\s+)?tab)/i.test(
+						agent.task
+					)
+				const agentTools = (agent as any).tools as Map<string, unknown> | undefined
+				if (agentTools) {
+					if (wantsNewTab) {
+						agentTools.set('open_new_tab', customTools.open_new_tab)
+					} else {
+						agentTools.delete('open_new_tab')
+					}
+				}
 				await tabsController.init(agent.task, { includeInitialTab, experimentalIncludeAllTabs })
 			},
 

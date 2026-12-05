@@ -29,9 +29,57 @@ export interface UploadFile {
 export interface SkillEntry {
 	id: string
 	name: string
+	/** Reusable task prompt for workflows. Falls back to `content` when empty. */
+	task?: string
 	content: string
 	enabled: boolean
+	/** Built-in skills ship with the extension; user workflows omit this flag. */
+	builtin?: boolean
 }
+
+/** Built-in skills that used to be hard-coded "quick tasks". */
+const DEFAULT_SKILLS: SkillEntry[] = [
+	{
+		id: 'builtin-summarize-page',
+		name: '总结页面',
+		task: '请总结当前页面的核心内容，提取关键信息、重要数据和下一步建议。',
+		content: '阅读当前页面，按「核心内容 / 关键数据 / 下一步建议」三段输出。',
+		enabled: true,
+		builtin: true,
+	},
+	{
+		id: 'builtin-fill-form',
+		name: '填写表单',
+		task: '分析当前页面的表单字段，填写你能确定的内容。不要提交，先告诉我填写结果。',
+		content: '识别表单字段，填写能确定的内容；提交前先向用户确认。',
+		enabled: true,
+		builtin: true,
+	},
+	{
+		id: 'builtin-inspect-iframes',
+		name: '识别 iframe',
+		task: '识别当前页面中的所有 iframe，总结每个 iframe 的用途，并列出可操作元素。',
+		content: '列出每个 iframe 的 URL、用途和可操作元素索引。',
+		enabled: true,
+		builtin: true,
+	},
+	{
+		id: 'builtin-open-page',
+		name: '打开网页',
+		task: '打开 https://www.baidu.com，搜索“Page Agent”，总结前 5 条搜索结果。',
+		content: '打开指定页面，完成搜索并总结前 5 条结果。',
+		enabled: true,
+		builtin: true,
+	},
+	{
+		id: 'builtin-collect-links',
+		name: '采集链接',
+		task: '采集当前页面中的所有链接，去重后按域名分组，并给出简短摘要。',
+		content: '采集页面链接，去重后按域名分组并给出摘要。',
+		enabled: true,
+		builtin: true,
+	},
+]
 
 export interface AdvancedConfig {
 	maxSteps?: number
@@ -53,6 +101,7 @@ export interface UseAgentResult {
 	history: HistoricalEvent[]
 	activity: AgentActivity | null
 	currentTask: string
+	startedAt: number | null
 	config: ExtConfig | null
 	execute: (task: string) => Promise<ExecutionResult>
 	stop: () => void
@@ -68,6 +117,7 @@ export function useAgent(): UseAgentResult {
 	const [history, setHistory] = useState<HistoricalEvent[]>([])
 	const [activity, setActivity] = useState<AgentActivity | null>(null)
 	const [currentTask, setCurrentTask] = useState('')
+	const [startedAt, setStartedAt] = useState<number | null>(null)
 	const [config, setConfig] = useState<ExtConfig | null>(null)
 	const [agentGeneration, setAgentGeneration] = useState(0)
 
@@ -79,6 +129,12 @@ export function useAgent(): UseAgentResult {
 			const advancedConfig = (result.advancedConfig as AdvancedConfig) ?? {}
 
 			if (llmConfig !== stored) chrome.storage.local.set({ llmConfig })
+
+			// Seed the built-in skills once. They remain editable in the skills panel.
+			if (!advancedConfig.skills) {
+				advancedConfig.skills = DEFAULT_SKILLS
+				void chrome.storage.local.set({ advancedConfig })
+			}
 
 			setConfig({ ...llmConfig, ...advancedConfig, language })
 		})
@@ -129,6 +185,7 @@ export function useAgent(): UseAgentResult {
 		if (!agent) throw new Error('Agent not initialized')
 
 		setCurrentTask(task)
+		setStartedAt(Date.now())
 		setHistory([])
 		return agent.execute(task)
 	}, [])
@@ -142,6 +199,7 @@ export function useAgent(): UseAgentResult {
 		const agent = agentRef.current
 		if (agent?.status === 'running') agent.stop()
 		setCurrentTask('')
+		setStartedAt(null)
 		setHistory([])
 		setActivity(null)
 		setStatus('idle')
@@ -210,6 +268,7 @@ export function useAgent(): UseAgentResult {
 		history,
 		activity,
 		currentTask,
+		startedAt,
 		config,
 		execute,
 		stop,

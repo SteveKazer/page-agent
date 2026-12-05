@@ -20,7 +20,19 @@ interface TaskRunCardProps {
 	activity: AgentActivity | null
 	maxSteps: number
 	expanded: boolean
+	elapsedMs: number
 	onToggle: () => void
+}
+
+function formatElapsed(ms: number): string {
+	const total = Math.max(0, Math.floor(ms / 1000))
+	const days = Math.floor(total / 86400)
+	const hours = Math.floor((total % 86400) / 3600)
+	const minutes = Math.floor((total % 3600) / 60)
+	const seconds = total % 60
+	return [days > 0 ? `${days}天` : null, `${hours}时`, `${minutes}分`, `${seconds}秒`]
+		.filter(Boolean)
+		.join(' ')
 }
 
 const statusText: Record<AgentStatus, string> = {
@@ -38,6 +50,7 @@ export function TaskRunCard({
 	activity,
 	maxSteps,
 	expanded,
+	elapsedMs,
 	onToggle,
 }: TaskRunCardProps) {
 	const steps = history.filter((event) => event.type === 'step')
@@ -47,8 +60,21 @@ export function TaskRunCard({
 	)
 	const currentGoal =
 		lastStep?.type === 'step' ? lastStep.reflection.next_goal || '' : '正在理解任务与页面…'
+	const doneStep = lastStep?.type === 'step' && lastStep.action?.name === 'done' ? lastStep : null
+	const lastError = [...history].reverse().find((event) => event.type === 'error')
+	const resultText = doneStep
+		? ((doneStep.action.input as { text?: string })?.text ?? doneStep.action.output)
+		: lastError?.type === 'error'
+			? lastError.message
+			: ''
+	const finished = status !== 'running' && status !== 'idle'
 	const unlimited = !Number.isFinite(maxSteps)
-	const progress = status === 'completed' ? 100 : unlimited ? Math.min(92, 20 + steps.length * 6) : Math.min(95, (steps.length / maxSteps) * 100)
+	const progress =
+		status === 'completed'
+			? 100
+			: unlimited
+				? Math.min(92, 20 + steps.length * 6)
+				: Math.min(95, (steps.length / maxSteps) * 100)
 
 	const StatusIcon =
 		status === 'running'
@@ -84,9 +110,7 @@ export function TaskRunCard({
 							status === 'stopped' && 'bg-muted text-muted-foreground'
 						)}
 					>
-						<StatusIcon
-							className={cn('size-3.5', status === 'running' && 'animate-spin')}
-						/>
+						<StatusIcon className={cn('size-3.5', status === 'running' && 'animate-spin')} />
 					</div>
 					<div className="min-w-0 flex-1">
 						<div className="flex items-center gap-2">
@@ -94,9 +118,24 @@ export function TaskRunCard({
 							<span className="text-[10px] text-muted-foreground">
 								{unlimited ? `已执行 ${steps.length} 步` : `${steps.length}/${maxSteps} 步`}
 							</span>
+							<span className="ml-auto text-[10px] tabular-nums text-muted-foreground">
+								已用时 {formatElapsed(elapsedMs)}
+							</span>
 						</div>
-						<p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
-							{currentGoal}
+						<p
+							className={cn(
+								'mt-1 line-clamp-2 text-[11px] leading-relaxed',
+								finished && !expanded ? 'text-foreground' : 'text-muted-foreground'
+							)}
+						>
+							{finished && !expanded && resultText ? (
+								<>
+									<span className="mr-1 font-medium text-muted-foreground">结果：</span>
+									{resultText}
+								</>
+							) : (
+								currentGoal
+							)}
 						</p>
 					</div>
 					<ChevronDown

@@ -26,7 +26,7 @@ export function createTabTools(tabsController: TabsController): Record<string, T
 	return {
 		open_new_tab: {
 			description:
-				'Open a new browser tab with the specified URL. The new tab becomes the current tab for all subsequent page operations.',
+				'Open a new browser tab with the specified URL. ONLY use this when the user explicitly asks to open a new tab/window. Never use it for ordinary navigation, retries, or to bypass a page problem — click links and buttons on the page instead. Tabs opened by page clicks are followed automatically.',
 			inputSchema: z.object({
 				url: z.string().describe('The URL to open in the new tab'),
 			}),

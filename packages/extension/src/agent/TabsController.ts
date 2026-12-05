@@ -176,6 +176,14 @@ export class TabsController {
 
 		await this.updateCurrentTabId(tabId)
 
+		// Make the browser actually show the tab and focus its window.
+		// Storage alone only tells the content script where to render the mask.
+		await sendMessage({
+			type: 'TAB_CONTROL',
+			action: 'activate_tab',
+			payload: { tabId },
+		})
+
 		return `✅ Switched to tab ID ${tabId}.`
 	}
 
@@ -357,16 +365,34 @@ export class TabsController {
 					url: live.url,
 					title: live.title,
 					status: live.status,
+					windowId: live.windowId,
 				}
 				this.addTab(meta)
 				newTabs.push(meta)
 			}
 		}
 
+		// Keep tabs opened by page clicks inside the task group, so the
+		// extension UI and the agent stay scoped to this task.
+		for (const meta of newTabs) {
+			if (this.tabGroupId != null) {
+				await sendMessage({
+					type: 'TAB_CONTROL',
+					action: 'add_tab_to_group',
+					payload: { tabId: meta.id, groupId: this.tabGroupId },
+				})
+			} else {
+				await this.createTabGroup(this.tabs.map((tab) => tab.id))
+			}
+		}
+
 		// Follow the page like a user would: focus the newest tab it opened.
 		// If the current tab is gone, fall back to the last tracked one.
 		if (newTabs.length) {
-			await this.switchToTab(newTabs[newTabs.length - 1].id)
+			const newest = newTabs[newTabs.length - 1]
+			// A page click may open the tab in another window; follow it.
+			if (newest.windowId != null) this.windowId = newest.windowId
+			await this.switchToTab(newest.id)
 		} else if (this.currentTabId != null && !this.tabs.find((t) => t.id === this.currentTabId)) {
 			const fallback = this.tabs[this.tabs.length - 1]
 			if (fallback) {
@@ -380,6 +406,11 @@ export class TabsController {
 
 	private shouldTrack(tab: chrome.tabs.Tab): boolean {
 		if (this.tabGroupId != null && tab.groupId === this.tabGroupId) return true
+		// A tab opened by one of our task tabs (e.g. a target=_blank link) is
+		// part of this task even before it has been added to the group.
+		if (tab.openerTabId != null && this.tabs.some((tracked) => tracked.id === tab.openerTabId)) {
+			return true
+		}
 		return (
 			this.experimentalIncludeAllTabs &&
 			tab.windowId === this.windowId &&
@@ -402,6 +433,7 @@ export interface TabsInitOptions {
 export type TabAction =
 	| 'get_active_tab'
 	| 'get_tab_info'
+	| 'activate_tab'
 	| 'open_new_tab'
 	| 'create_tab_group'
 	| 'update_tab_group'
@@ -416,6 +448,7 @@ interface TabMeta {
 	url?: string
 	title?: string
 	status?: 'loading' | 'unloaded' | 'complete'
+	windowId?: number
 }
 
 const TAB_GROUP_COLORS = ['blue', 'red', 'yellow', 'green', 'pink', 'purple', 'cyan'] as const
