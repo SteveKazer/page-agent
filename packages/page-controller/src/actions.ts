@@ -47,17 +47,10 @@ export function getElementByIndex(
  * nearby hidden file input when the indexed element is a drag-drop wrapper.
  */
 export async function uploadFileElement(element: HTMLElement, files: File[]): Promise<void> {
-	let target: HTMLInputElement | null = null
-
-	if (isInputElement(element) && element.type === 'file') {
-		target = element
-	} else {
-		const scope = element.parentElement ?? element
-		target =
-			(isInputElement(element) && element.type === 'file' ? element : null) ??
-			element.querySelector('input[type="file"]') ??
-			scope.querySelector('input[type="file"]')
-	}
+	const target =
+		(isInputElement(element) && element.type === 'file' ? element : null) ??
+		element.querySelector<HTMLInputElement>('input[type="file"]') ??
+		(element.parentElement ?? element).querySelector<HTMLInputElement>('input[type="file"]')
 
 	if (!target) {
 		throw new Error('No <input type="file"> found for the selected element')
@@ -73,7 +66,61 @@ export async function uploadFileElement(element: HTMLElement, files: File[]): Pr
 	target.dispatchEvent(new Event('change', { bubbles: true }))
 }
 
+/**
+ * Dispatches trusted, browser-level input (e.g. via CDP `Input.dispatchMouseEvent`
+ * / `Input.dispatchKeyEvent`). When provided, interactions use real input events
+ * instead of synthetic DOM events — they register as genuine user gestures, so
+ * popup-blockers and buttons that ignore synthetic events both work.
+ *
+ * Coordinates are viewport CSS pixels (same space as `getBoundingClientRect`).
+ */
+export interface NativeInputDispatcher {
+	/** Real left-click at viewport coordinates (x, y). */
+	click?: (x: number, y: number) => Promise<void>
+	/** Real key press by key name (e.g. 'Enter'). */
+	key?: (key: string) => Promise<void>
+}
+
 let lastClickedElement: HTMLElement | null = null
+
+/**
+ * Find a viewport point that actually hits `element` (or one of its
+ * descendants) instead of an overlay/covering element. Tries the center then
+ * four in-set corners. Returns the first hit, falling back to the center when
+ * the element is fully covered — a native (CDP) click at the center is still
+ * best-effort and some pages re-dispatch to the real handler.
+ *
+ * Pass-through is toggled so the automation mask does not win the hit-test.
+ */
+async function resolveHitTestedPoint(
+	element: HTMLElement,
+	rect: DOMRect
+): Promise<{ x: number; y: number }> {
+	const cx = rect.left + rect.width / 2
+	const cy = rect.top + rect.height / 2
+	const margin = Math.max(2, Math.min(rect.width, rect.height) * 0.25)
+	const candidates = [
+		{ x: cx, y: cy },
+		{ x: rect.left + margin, y: rect.top + margin },
+		{ x: rect.right - margin, y: rect.top + margin },
+		{ x: rect.left + margin, y: rect.bottom - margin },
+		{ x: rect.right - margin, y: rect.bottom - margin },
+	]
+
+	await enablePassThrough()
+	try {
+		const doc = element.ownerDocument
+		for (const p of candidates) {
+			const hit = doc.elementFromPoint(p.x, p.y)
+			if (hit && (hit === element || element.contains(hit))) {
+				return p
+			}
+		}
+	} finally {
+		await disablePassThrough()
+	}
+	return { x: cx, y: cy }
+}
 
 function blurLastClickedElement() {
 	if (lastClickedElement) {
@@ -93,7 +140,7 @@ function blurLastClickedElement() {
  *
  * @private Internal method, subject to change at any time.
  */
-export async function clickElement(element: HTMLElement) {
+export async function clickElement(element: HTMLElement, nativeInput?: NativeInputDispatcher) {
 	blurLastClickedElement()
 
 	lastClickedElement = element
@@ -102,11 +149,36 @@ export async function clickElement(element: HTMLElement) {
 	const frame = element.ownerDocument.defaultView?.frameElement
 	if (frame) await scrollIntoViewIfNeeded(frame)
 
+	// Re-measure immediately before clicking: the element may have shifted
+	// (virtual scroll, animation, layout) between scrollIntoView and now.
 	const rect = element.getBoundingClientRect()
-	const x = rect.left + rect.width / 2
-	const y = rect.top + rect.height / 2
+
+	// Guard against a stale reference: if the page re-rendered and replaced
+	// this node, clicking its old rect does nothing useful. Fail with a clear
+	// message so the agent re-observes and picks up the fresh index.
+	if (!element.isConnected) {
+		throw new Error(
+			'Element is no longer attached to the DOM (stale reference). Re-observe the page and use the new index.'
+		)
+	}
+
+	// Pick a point that actually hits this element, not an overlay covering it.
+	// This is the main fix for "click does nothing" on sites like Weibo where a
+	// child/overlay swallows the center-point click.
+	const { x, y } = await resolveHitTestedPoint(element, rect)
 
 	await movePointerToElement(element, x, y)
+
+	// Native input path: dispatch a real, trusted browser-level click at the
+	// element's viewport coordinates. Registers as a genuine user gesture, so
+	// popup-blocking and buttons that ignore synthetic events both work.
+	if (nativeInput?.click) {
+		await nativeInput.click(x, y)
+		await clickPointer()
+		await waitFor(0.2)
+		return
+	}
+
 	await clickPointer()
 
 	await waitFor(0.1)
@@ -160,13 +232,17 @@ export async function clickElement(element: HTMLElement) {
 /**
  * @private Internal method, subject to change at any time.
  */
-export async function inputTextElement(element: HTMLElement, text: string) {
+export async function inputTextElement(
+	element: HTMLElement,
+	text: string,
+	nativeInput?: NativeInputDispatcher
+) {
 	const isContentEditable = element.isContentEditable
 	if (!isInputElement(element) && !isTextAreaElement(element) && !isContentEditable) {
 		throw new Error('Element is not an input, textarea, or contenteditable')
 	}
 
-	await clickElement(element)
+	await clickElement(element, nativeInput)
 
 	if (isContentEditable) {
 		// Contenteditable support (partial)

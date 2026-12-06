@@ -15,6 +15,7 @@ import {
 	selectOptionElement,
 	uploadFileElement,
 } from './actions'
+import type { NativeInputDispatcher } from './actions'
 import * as dom from './dom'
 import type { FlatDomTree, InteractiveElementDomNode } from './dom/dom_tree/type'
 import { getPageInfo } from './dom/getPageInfo'
@@ -27,6 +28,8 @@ import { isAnchorElement } from './utils'
 export interface PageControllerConfig extends dom.DomConfig {
 	/** Enable visual mask overlay during operations (default: false) */
 	enableMask?: boolean
+	/** Optional native (trusted) input dispatcher, e.g. CDP. Replaces synthetic events. */
+	nativeInput?: NativeInputDispatcher
 }
 
 /**
@@ -247,7 +250,7 @@ export class PageController extends EventTarget {
 			this.assertIndexed()
 			const element = getElementByIndex(this.selectorMap, index)
 			const elemText = this.elementTextMap.get(index)
-			await clickElement(element)
+			await clickElement(element, this.config.nativeInput)
 
 			// Handle links that open in new tabs
 			if (isAnchorElement(element) && element.target === '_blank') {
@@ -277,7 +280,7 @@ export class PageController extends EventTarget {
 			this.assertIndexed()
 			const element = getElementByIndex(this.selectorMap, index)
 			const elemText = this.elementTextMap.get(index)
-			await inputTextElement(element, text)
+			await inputTextElement(element, text, this.config.nativeInput)
 
 			return {
 				success: true,
@@ -288,6 +291,34 @@ export class PageController extends EventTarget {
 				success: false,
 				message: `❌ Failed to input text: ${error}`,
 			}
+		}
+	}
+
+	/**
+	 * Press the Enter key (e.g. to submit a search form). Uses the native input
+	 * dispatcher when configured; otherwise dispatches synthetic keyboard events
+	 * on the currently-focused element.
+	 */
+	async pressEnter(): Promise<ActionResult> {
+		try {
+			if (this.config.nativeInput?.key) {
+				await this.config.nativeInput.key('Enter')
+			} else {
+				const el = (document.activeElement as HTMLElement | null) ?? document.body
+				for (const type of ['keydown', 'keypress', 'keyup']) {
+					el.dispatchEvent(
+						new KeyboardEvent(type, {
+							key: 'Enter',
+							code: 'Enter',
+							bubbles: true,
+							cancelable: true,
+						})
+					)
+				}
+			}
+			return { success: true, message: '✅ Pressed Enter.' }
+		} catch (error) {
+			return { success: false, message: `❌ Failed to press Enter: ${error}` }
 		}
 	}
 
@@ -316,13 +347,18 @@ export class PageController extends EventTarget {
 	/**
 	 * Attach files (data URLs) to a file input element by index.
 	 */
-	async uploadFile(index: number, files: Array<{ name: string; dataUrl: string; type?: string }>): Promise<ActionResult> {
+	async uploadFile(
+		index: number,
+		files: { name: string; dataUrl: string; type?: string }[]
+	): Promise<ActionResult> {
 		try {
 			this.assertIndexed()
 			const element = getElementByIndex(this.selectorMap, index)
 			const elemText = this.elementTextMap.get(index)
 			const fileObjects = files.map((file) => {
-				const base64 = file.dataUrl.includes(',') ? file.dataUrl.slice(file.dataUrl.indexOf(',') + 1) : file.dataUrl
+				const base64 = file.dataUrl.includes(',')
+					? file.dataUrl.slice(file.dataUrl.indexOf(',') + 1)
+					: file.dataUrl
 				const binary = atob(base64)
 				const bytes = new Uint8Array(binary.length)
 				for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)

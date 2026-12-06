@@ -140,6 +140,24 @@ describe.concurrent('PageAgentCore lifecycle', () => {
 			expect(agent.status).toBe('completed')
 		})
 
+		it('executes press_enter through the page controller', async () => {
+			const pageController = createPageController()
+			let enterPresses = 0
+			pageController.pressEnter = async () => {
+				enterPresses++
+				return { success: true, message: '✅ Pressed Enter.' }
+			}
+			const fetchMock = createFetchMock()
+				.mockResolvedValueOnce(agentResponse({ action: { press_enter: {} } }))
+				.mockResolvedValueOnce(doneResponse('submitted'))
+			const agent = createAgent(fetchMock, { pageController })
+
+			const result = await agent.execute('submit the search')
+
+			expect(enterPresses).toBe(1)
+			expect(result).toMatchObject({ success: true, data: 'submitted' })
+		})
+
 		it('throws when a task is already running', async () => {
 			const fetchMock = createFetchMock().mockResolvedValueOnce(waitResponse())
 			const agent = createAgent(fetchMock)

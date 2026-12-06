@@ -21,6 +21,11 @@ const debug = console.debug.bind(console, `\x1b[90m${PREFIX}\x1b[0m`)
  *   Chrome populates `sender.tab` for every content-script message,
  *   which is the tab hosting the script.
  */
+function isPageUrl(url: string | undefined): boolean {
+	if (!url) return false
+	return !/^(chrome|chrome-extension|edge|about|devtools|view-source|file):/i.test(url)
+}
+
 async function resolveActiveTab(
 	payload: { windowId?: number } | undefined,
 	sender: chrome.runtime.MessageSender
@@ -31,6 +36,21 @@ async function resolveActiveTab(
 		debug('get_active_tab: resolving via caller-reported windowId', windowId)
 		const [tab] = await chrome.tabs.query({ active: true, windowId })
 		if (!tab) throw new Error(`No active tab found in window ${windowId}.`)
+
+		// The wide window mode hosts the extension UI in its own popup window.
+		// Its active tab is the extension page, so fall back to the active tab
+		// of a normal browser window instead of asking the user to refresh.
+		if (isPageUrl(tab.url)) return tab
+
+		const normalWindows = await chrome.windows.getAll({
+			populate: true,
+			windowTypes: ['normal'],
+		})
+		const fallback = normalWindows
+			.flatMap((window) => window.tabs || [])
+			.find((candidate) => candidate.active && isPageUrl(candidate.url))
+		if (fallback) return fallback
+
 		return tab
 	}
 

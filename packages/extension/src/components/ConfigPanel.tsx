@@ -120,6 +120,7 @@ export function ConfigPanel({ config, onSave, onClose }: ConfigPanelProps) {
 				},
 				uploadFiles: config?.uploadFiles,
 				skills: config?.skills,
+				workflows: config?.workflows,
 			})
 		} finally {
 			setSaving(false)
@@ -319,7 +320,9 @@ export function ConfigPanel({ config, onSave, onClose }: ConfigPanelProps) {
 					</div>
 
 					<label className="flex items-center justify-between cursor-pointer">
-						<span className="text-xs text-muted-foreground">自动压缩旧上下文（保留完整界面记录）</span>
+						<span className="text-xs text-muted-foreground">
+							自动压缩旧上下文（保留完整界面记录）
+						</span>
 						<Switch checked={contextCompression} onCheckedChange={setContextCompression} />
 					</label>
 

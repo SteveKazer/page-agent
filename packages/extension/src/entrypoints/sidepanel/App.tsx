@@ -7,6 +7,7 @@ import {
 	Maximize2,
 	MessageSquarePlus,
 	Paperclip,
+	Play,
 	Save,
 	Send,
 	Settings,
@@ -32,7 +33,8 @@ import {
 } from '@/components/ui/input-group'
 import { type SessionRecord, hideSession, listVisibleSessions, saveSession } from '@/lib/db'
 
-import { type UploadFile, useAgent } from '../../agent/useAgent'
+import { type UploadFile, type WorkflowEntry, useAgent } from '../../agent/useAgent'
+import { fallbackWorkflow, generateWorkflow, toWorkflowEntry } from '../../agent/workflow'
 
 type View =
 	| { name: 'chat' }
@@ -41,36 +43,19 @@ type View =
 	| { name: 'skills' }
 	| { name: 'history-detail'; sessionId: string }
 
-/** Turn the executed steps into a reusable workflow skill. */
-function buildWorkflowSkill(task: string, history: HistoricalEvent[]) {
-	const steps = buildWorkflowSteps(history)
-	const lines = [
-		`# ${task.slice(0, 40)}`,
-		'',
-		'## 适用任务',
-		task,
-		'',
-		'## 执行步骤',
-		steps.length ? steps.map((step, index) => `${index + 1}. ${step}`).join('\n') : '（无）',
-		'',
-		'## 复用规则',
-		'- 同类型任务只替换具体关键词、数值或目标对象，保持步骤顺序。',
-		'- 页面结构变化时先重新观察页面，再执行对应步骤。',
-		'- 输入后立即提交，不要重复输入同一内容。',
-	]
-	return lines.join('\n')
-}
-
-function buildWorkflowSteps(history: HistoricalEvent[]): string[] {
+/** Compact run log used only to infer the page structure for the LLM. */
+function summarizeRun(history: HistoricalEvent[]): string {
 	return history
 		.filter((event) => event.type === 'step' && event.action?.name !== 'done')
+		.slice(-10)
 		.map((event) => {
 			if (event.type !== 'step') return ''
-			const input = JSON.stringify(event.action.input ?? {})
-			const output = (event.action.output || '').replace(/\s+/g, ' ').slice(0, 160)
-			return `${event.action.name} ${input} → ${output}`
+			const output = (event.action.output || '').replace(/\s+/g, ' ').slice(0, 120)
+			const goal = event.reflection?.next_goal || ''
+			return `- ${event.action.name}: ${output}${goal ? ` (next: ${goal})` : ''}`
 		})
 		.filter(Boolean)
+		.join('\n')
 }
 
 export default function App() {
@@ -78,8 +63,13 @@ export default function App() {
 	const [inputValue, setInputValue] = useState('')
 	const [taskExpanded, setTaskExpanded] = useState(false)
 	const [workflowSaved, setWorkflowSaved] = useState(false)
+	const [workflowDraft, setWorkflowDraft] = useState<WorkflowEntry | null>(null)
+	const [workflowSaving, setWorkflowSaving] = useState(false)
+	const [workflowRewriting, setWorkflowRewriting] = useState(false)
+	const [workflowError, setWorkflowError] = useState<string | null>(null)
 	const [now, setNow] = useState(Date.now())
 	const [recentSessions, setRecentSessions] = useState<SessionRecord[]>([])
+	const [lastSessionId, setLastSessionId] = useState<string | null>(null)
 	const [attachedFiles, setAttachedFiles] = useState<UploadFile[]>([])
 	const fileInputRef = useRef<HTMLInputElement>(null)
 	const historyRef = useRef<HTMLDivElement>(null)
@@ -98,6 +88,7 @@ export default function App() {
 		reset,
 		setUploadFiles,
 		setSkills,
+		setWorkflows,
 	} = useAgent()
 
 	const refreshRecentSessions = useCallback(async () => {
@@ -125,7 +116,10 @@ export default function App() {
 			currentTask
 		) {
 			saveSession({ task: currentTask, history, status })
-				.then(() => refreshRecentSessions())
+				.then((rec) => {
+					setLastSessionId(rec.id)
+					refreshRecentSessions()
+				})
 				.catch((err) => console.error('[SidePanel] Failed to save session:', err))
 		}
 	}, [status, history, currentTask, refreshRecentSessions])
@@ -136,6 +130,14 @@ export default function App() {
 			historyRef.current.scrollTop = historyRef.current.scrollHeight
 		}
 	}, [history, activity, taskExpanded])
+
+	// The background ended this instance (a new one was allocated elsewhere):
+	// stop any mounted agent and clear the UI.
+	useEffect(() => {
+		const handleEndTask = () => reset()
+		window.addEventListener('page-agent:end-task', handleEndTask)
+		return () => window.removeEventListener('page-agent:end-task', handleEndTask)
+	}, [reset])
 
 	// Live elapsed timer while the task is running.
 	useEffect(() => {
@@ -160,18 +162,38 @@ export default function App() {
 
 	const elapsedMs = startedAt ? Math.max(0, now - startedAt) : 0
 
+	const upsertWorkflow = useCallback(
+		async (workflow: WorkflowEntry) => {
+			const workflows = config?.workflows ?? []
+			const next = workflows.some((item) => item.id === workflow.id)
+				? workflows.map((item) => (item.id === workflow.id ? workflow : item))
+				: [...workflows, workflow]
+			await setWorkflows(next)
+		},
+		[config?.workflows, setWorkflows]
+	)
+
 	const handleSaveWorkflow = useCallback(async () => {
-		if (!currentTask || workflowSaved) return
-		const skill = {
-			id: crypto.randomUUID(),
-			name: currentTask.slice(0, 24),
-			task: currentTask,
-			content: buildWorkflowSkill(currentTask, history),
-			enabled: true,
+		if (!currentTask || workflowSaved || !config) return
+		setWorkflowSaving(true)
+		setWorkflowError(null)
+		let generated = fallbackWorkflow(currentTask)
+		try {
+			generated = await generateWorkflow({
+				config,
+				task: currentTask,
+				runLog: summarizeRun(history),
+			})
+		} catch (error) {
+			console.warn('[SidePanel] Failed to generate workflow with LLM, using fallback:', error)
 		}
-		await setSkills([...(config?.skills ?? []), skill])
+		const workflow = toWorkflowEntry(generated)
+		await upsertWorkflow(workflow)
 		setWorkflowSaved(true)
-	}, [config?.skills, currentTask, history, setSkills, workflowSaved])
+		setWorkflowSaving(false)
+		// Open the editor so the workflow can be adjusted before it is executed.
+		setWorkflowDraft(workflow)
+	}, [config, currentTask, history, upsertWorkflow, workflowSaved])
 
 	const openWideWindow = useCallback(() => {
 		chrome.windows.create({
@@ -184,6 +206,7 @@ export default function App() {
 
 	const handleNewTask = useCallback(() => {
 		reset()
+		setLastSessionId(null)
 		setInputValue('')
 		setAttachedFiles([])
 		setUploadFiles([])
@@ -192,6 +215,20 @@ export default function App() {
 		setView({ name: 'chat' })
 		textareaRef.current?.focus()
 	}, [reset, setUploadFiles])
+
+	const handleDeleteCurrent = useCallback(async () => {
+		if (lastSessionId) {
+			try {
+				await hideSession(lastSessionId)
+			} catch (err) {
+				console.error('[SidePanel] Failed to hide session:', err)
+			}
+		}
+		setLastSessionId(null)
+		reset()
+		setTaskExpanded(false)
+		refreshRecentSessions()
+	}, [lastSessionId, reset, refreshRecentSessions])
 
 	const handleFilesSelected = useCallback(
 		(e: React.ChangeEvent<HTMLInputElement>) => {
@@ -268,6 +305,46 @@ export default function App() {
 		[execute, status]
 	)
 
+	const closeWorkflowEditor = useCallback(() => setWorkflowDraft(null), [])
+
+	const patchWorkflowDraft = useCallback((patch: Partial<WorkflowEntry>) => {
+		setWorkflowDraft((prev) => (prev ? { ...prev, ...patch } : prev))
+	}, [])
+
+	const handleSaveDraft = useCallback(async () => {
+		if (!workflowDraft) return
+		await upsertWorkflow(workflowDraft)
+		setWorkflowDraft(null)
+	}, [upsertWorkflow, workflowDraft])
+
+	const handleRewriteDraft = useCallback(async () => {
+		if (!workflowDraft || !config) return
+		setWorkflowRewriting(true)
+		setWorkflowError(null)
+		try {
+			const generated = await generateWorkflow({
+				config,
+				task: workflowDraft.task,
+				previous: workflowDraft.content,
+			})
+			patchWorkflowDraft({ name: generated.name, content: generated.content })
+		} catch (error) {
+			console.warn('[SidePanel] Failed to rewrite workflow:', error)
+			setWorkflowError('AI 修改失败，请检查模型配置后重试；下面的步骤保留未变。')
+		} finally {
+			setWorkflowRewriting(false)
+		}
+	}, [config, patchWorkflowDraft, workflowDraft])
+
+	const handleRunDraft = useCallback(async () => {
+		if (!workflowDraft) return
+		const task = (workflowDraft.task || workflowDraft.content).trim()
+		if (!task) return
+		await upsertWorkflow(workflowDraft)
+		setWorkflowDraft(null)
+		runTask(task)
+	}, [runTask, upsertWorkflow, workflowDraft])
+
 	const handleSubmit = useCallback(
 		(e?: React.SyntheticEvent) => {
 			e?.preventDefault()
@@ -336,9 +413,7 @@ export default function App() {
 
 	const isRunning = status === 'running'
 	const showEmptyState = !currentTask && history.length === 0 && !isRunning
-	const enabledSkills = (config?.skills ?? []).filter((skill) => skill.enabled)
-	const userSkills = enabledSkills.filter((skill) => !skill.builtin)
-	const builtinSkills = enabledSkills.filter((skill) => skill.builtin)
+	const userWorkflows = config?.workflows ?? []
 
 	return (
 		<div className="relative flex h-screen overflow-hidden bg-background">
@@ -366,47 +441,29 @@ export default function App() {
 
 					<div className="mb-1.5 flex items-center gap-1 px-1 text-[9px] font-medium uppercase tracking-wide text-muted-foreground">
 						<WandSparkles className="size-2.5" />
-						技能 / 工作流
+						常用工作流
 					</div>
 					<div className="space-y-1">
-						{userSkills.length === 0 && (
+						{userWorkflows.length === 0 && (
 							<p className="px-1.5 py-1.5 text-[9px] leading-relaxed text-muted-foreground">
-								完成任务后可保存为可复用的工作流
+								任务结束后可保存为工作流，点击可编辑后再执行
 							</p>
 						)}
-						{userSkills.map((skill) => (
+						{userWorkflows.map((workflow) => (
 							<button
-								key={skill.id}
+								key={workflow.id}
 								type="button"
-								onClick={() => runTask(skill.task || skill.content)}
-								disabled={isRunning}
-								title={skill.task || skill.content}
-								className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-2 text-left text-[10px] text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:cursor-not-allowed disabled:opacity-40"
+								onClick={() => {
+									setWorkflowError(null)
+									setWorkflowDraft(workflow)
+								}}
+								title="点击编辑工作流"
+								className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-2 text-left text-[10px] text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
 							>
 								<WandSparkles className="size-3 shrink-0" />
-								<span className="truncate">{skill.name}</span>
+								<span className="truncate">{workflow.name}</span>
 							</button>
 						))}
-						{builtinSkills.length > 0 && (
-							<>
-								<div className="mb-1 mt-2 px-1 text-[8px] uppercase tracking-wide text-muted-foreground/70">
-									内置技能
-								</div>
-								{builtinSkills.map((skill) => (
-									<button
-										key={skill.id}
-										type="button"
-										onClick={() => runTask(skill.task || skill.content)}
-										disabled={isRunning}
-										title={skill.task || skill.content}
-										className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-2 text-left text-[10px] text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:cursor-not-allowed disabled:opacity-40"
-									>
-										<WandSparkles className="size-3 shrink-0" />
-										<span className="truncate">{skill.name}</span>
-									</button>
-								))}
-							</>
-						)}
 					</div>
 
 					{recentSessions.length > 0 && (
@@ -556,6 +613,12 @@ export default function App() {
 								expanded={taskExpanded}
 								elapsedMs={elapsedMs}
 								onToggle={() => setTaskExpanded((value) => !value)}
+								onRerun={
+									status !== 'running' && status !== 'idle' ? () => runTask(currentTask) : undefined
+								}
+								onDelete={
+									status !== 'running' && status !== 'idle' ? handleDeleteCurrent : undefined
+								}
 							/>
 							{status !== 'running' &&
 								status !== 'idle' &&
@@ -563,11 +626,15 @@ export default function App() {
 									<button
 										type="button"
 										onClick={handleSaveWorkflow}
-										disabled={workflowSaved}
+										disabled={workflowSaved || workflowSaving}
 										className="flex w-full cursor-pointer items-center justify-center gap-1 rounded-xl border border-dashed bg-muted/20 py-2 text-[10px] text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground disabled:cursor-default disabled:opacity-60"
 									>
 										<Save className="size-3" />
-										{workflowSaved ? '已保存到技能库' : '保存为工作流'}
+										{workflowSaving
+											? 'AI 生成工作流中…'
+											: workflowSaved
+												? '已保存为工作流'
+												: '保存为工作流'}
 									</button>
 								)}
 						</>
@@ -656,6 +723,84 @@ export default function App() {
 					</p>
 				</footer>
 			</main>
+
+			{workflowDraft && (
+				<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3">
+					<div className="flex max-h-[90vh] w-full flex-col rounded-2xl border bg-background shadow-xl">
+						<header className="flex items-center justify-between border-b px-3 py-2.5">
+							<span className="text-xs font-semibold">常用工作流</span>
+							<button
+								type="button"
+								onClick={closeWorkflowEditor}
+								className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+								aria-label="关闭"
+							>
+								<X className="size-4" />
+							</button>
+						</header>
+						<div className="flex-1 space-y-2 overflow-y-auto p-3">
+							<label className="block text-[10px] text-muted-foreground">名称</label>
+							<input
+								value={workflowDraft.name}
+								onChange={(e) => patchWorkflowDraft({ name: e.target.value })}
+								className="w-full rounded-lg border bg-background px-2 py-1.5 text-[11px] focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+							/>
+							<label className="block text-[10px] text-muted-foreground">
+								任务指令（执行时发送给 Agent）
+							</label>
+							<textarea
+								value={workflowDraft.task ?? ''}
+								onChange={(e) => patchWorkflowDraft({ task: e.target.value })}
+								placeholder="例如：搜索“安红，我爱你”，打开第一条结果"
+								className="min-h-[56px] w-full resize-y rounded-lg border bg-background p-2 text-[11px] leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+							/>
+							<label className="block text-[10px] text-muted-foreground">
+								工作流步骤（会注入到系统提示）
+							</label>
+							<textarea
+								value={workflowDraft.content}
+								onChange={(e) => patchWorkflowDraft({ content: e.target.value })}
+								className="min-h-[200px] w-full resize-y rounded-lg border bg-background p-2 text-[11px] leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+							/>
+							<Button
+								variant="outline"
+								size="sm"
+								className="w-full"
+								onClick={handleRewriteDraft}
+								disabled={workflowRewriting || !workflowDraft.task.trim()}
+							>
+								<WandSparkles className="mr-1 size-3" />
+								{workflowRewriting ? 'AI 正在重写步骤…' : '一键修改'}
+							</Button>
+							<p className="text-[9px] leading-relaxed text-muted-foreground">
+								修改任务词后，点「一键修改」让 AI 重新识别页面元素并重写步骤，确认后再执行。
+							</p>
+							{workflowError && (
+								<p className="text-[9px] leading-relaxed text-destructive">{workflowError}</p>
+							)}
+						</div>
+						<footer className="flex items-center justify-end gap-2 border-t p-3">
+							<Button variant="outline" size="sm" onClick={closeWorkflowEditor}>
+								取消
+							</Button>
+							<Button variant="outline" size="sm" onClick={handleSaveDraft}>
+								保存
+							</Button>
+							<Button
+								size="sm"
+								onClick={handleRunDraft}
+								disabled={
+									workflowRewriting ||
+									!((workflowDraft.task ?? '').trim() || workflowDraft.content.trim())
+								}
+							>
+								<Play className="mr-1 size-3" />
+								执行
+							</Button>
+						</footer>
+					</div>
+				</div>
+			)}
 		</div>
 	)
 }

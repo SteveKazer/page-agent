@@ -4,7 +4,7 @@ import { RemotePageController } from './RemotePageController'
 import { TabsController } from './TabsController'
 import SYSTEM_PROMPT from './system_prompt.md?raw'
 import { createTabTools } from './tabTools'
-import type { SkillEntry, UploadFile } from './useAgent'
+import type { SkillEntry, UploadFile, WorkflowEntry } from './useAgent'
 
 /** Detect user language from browser settings */
 function detectLanguage(): 'en-US' | 'zh-CN' {
@@ -16,6 +16,7 @@ interface MultiPageAgentConfig extends AgentConfig {
 	includeInitialTab?: boolean
 	experimentalIncludeAllTabs?: boolean
 	skills?: SkillEntry[]
+	workflows?: WorkflowEntry[]
 	uploadFiles?: UploadFile[]
 }
 
@@ -43,11 +44,20 @@ export class MultiPageAgent extends PageAgentCore {
 		const enabledSkills = (config.skills || []).filter((skill) => skill.enabled)
 		const skillsSection = enabledSkills.length
 			? `\n\n<skills>\nThe following user-defined skills are available. Follow them when relevant to the task:\n${enabledSkills
-					.map(
-						(skill) =>
-							`### ${skill.name}\n${skill.task ? `Task template: ${skill.task}\n` : ''}${skill.content}`
-					)
+					.map((skill) => `### ${skill.name}\n${skill.content}`)
 					.join('\n\n')}\n</skills>`
+			: ''
+
+		// Reusable workflows saved from previous tasks. They describe how to
+		// identify page elements and plan the steps, not fixed search terms.
+		const enabledWorkflows = config.workflows || []
+		const workflowsSection = enabledWorkflows.length
+			? `\n\n<workflows>\nThe following reusable workflows were saved by the user. When the current task matches one, identify the page elements it describes and follow its steps, substituting the current task's values:\n${enabledWorkflows
+					.map(
+						(workflow) =>
+							`### ${workflow.name}\nTask template: ${workflow.task}\n${workflow.content}`
+					)
+					.join('\n\n')}\n</workflows>`
 			: ''
 
 		// List files the user attached for this task so the agent can upload them
@@ -82,7 +92,7 @@ export class MultiPageAgent extends PageAgentCore {
 			experimentalScriptExecutionTool: false,
 			pageController: pageController as any,
 			customTools: customTools,
-			customSystemPrompt: systemPrompt + skillsSection + filesSection,
+			customSystemPrompt: systemPrompt + skillsSection + workflowsSection + filesSection,
 
 			onBeforeTask: async (agent) => {
 				// Only expose open_new_tab when the user explicitly asked for a new tab/window.

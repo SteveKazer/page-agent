@@ -120,6 +120,19 @@ tools.set(
 )
 
 tools.set(
+	'press_enter',
+	tool({
+		description:
+			'Press the Enter key on the currently focused element. Use after input_text to submit a search or form when appropriate.',
+		inputSchema: z.object({}),
+		execute: async function (this: PageAgentCore) {
+			const result = await this.pageController.pressEnter()
+			return result.message
+		},
+	})
+)
+
+tools.set(
 	'select_dropdown_option',
 	tool({
 		description:
@@ -211,8 +224,7 @@ tools.set(
 		}),
 		execute: async function (this: PageAgentCore, input) {
 			const available = (this as any).__availableFiles as
-				| Array<{ fileId: string; name: string; dataUrl: string; type?: string }>
-				| undefined
+				{ fileId: string; name: string; dataUrl: string; type?: string }[] | undefined
 			const chosen = (input.file_ids || [])
 				.map((id) => available?.find((f) => f.fileId === id))
 				.filter((f): f is { fileId: string; name: string; dataUrl: string; type?: string } => !!f)

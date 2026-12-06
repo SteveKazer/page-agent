@@ -81,6 +81,25 @@ export function normalizeResponse(response: any, tools?: Map<string, PageAgentTo
 
 	// fix double stringified arguments
 	resolvedArguments = safeJsonParse(resolvedArguments)
+
+	// Defensive guard: some providers/gateways emit arguments that cannot be
+	// parsed into an object at all (malformed JSON, leftover string, etc.).
+	// Accessing `.action` on a primitive returns undefined, but ASSIGNING to it
+	// (a few lines below) throws "Cannot create property 'action' on string"
+	// and kills the whole task. Degrade to a safe `wait` so the loop keeps
+	// running and the model gets another chance on the next observation.
+	if (
+		typeof resolvedArguments !== 'object' ||
+		resolvedArguments === null ||
+		Array.isArray(resolvedArguments)
+	) {
+		log(
+			'#6: model output is not a JSON object; falling back to wait. Raw:',
+			String(resolvedArguments).slice(0, 300)
+		)
+		resolvedArguments = { action: { wait: { seconds: 1 } } }
+	}
+
 	if (resolvedArguments.action) {
 		resolvedArguments.action = safeJsonParse(resolvedArguments.action)
 	}
@@ -169,16 +188,54 @@ function validateAction(action: any, tools: Map<string, PageAgentTool>): any {
 
 /**
  * Safely parse JSON, return original input if not json.
+ *
+ * Before giving up on a string, try `repairMalformedJson` to fix the common
+ * provider/gateway mangling where a nested object loses its braces, e.g.
+ *   `"click_element_by_index": "index":1`  →  `"click_element_by_index": {"index":1}`
  */
 function safeJsonParse(input: any): any {
 	if (typeof input === 'string') {
+		const trimmed = input.trim()
 		try {
-			return JSON.parse(input.trim())
+			return JSON.parse(trimmed)
 		} catch {
+			const repaired = repairMalformedJson(trimmed)
+			if (repaired !== trimmed) {
+				try {
+					return JSON.parse(repaired)
+				} catch {
+					/* fall through */
+				}
+			}
 			return input
 		}
 	}
 	return input
+}
+
+/**
+ * Best-effort repair of mangled JSON emitted by some model gateways.
+ *
+ * Handles the recurring case where a nested object value loses its braces,
+ * producing an invalid `"outer": "inner":value` sequence. Repairs it to
+ * `"outer": {"inner":value}` and repeats until the string stabilizes.
+ *
+ * Returns the repaired string (or the original when nothing changed).
+ */
+function repairMalformedJson(input: string): string {
+	let repaired = input
+	let prev = ''
+	let iterations = 0
+	while (prev !== repaired && iterations < 50) {
+		prev = repaired
+		iterations++
+		// "outer": "inner": <bare value>  →  "outer": {"inner": <bare value>}
+		repaired = repaired.replace(
+			/"([^"\\]*)"\s*:\s*"([^"\\]*)"\s*:\s*(-?\d+(?:\.\d+)?|true|false|null|"[^"\\]*")/g,
+			(_match, outer: string, inner: string, value: string) => `"${outer}": {"${inner}": ${value}}`
+		)
+	}
+	return repaired
 }
 
 /**

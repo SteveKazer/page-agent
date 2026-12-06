@@ -129,6 +129,22 @@ export class TabsController {
 		await this.updateCurrentTabId(this.currentTabId)
 	}
 
+	/**
+	 * Lazily bind to the active tab when a tool runs before `init()` (for
+	 * example when the side panel is opened on an already-loaded page).
+	 */
+	async ensureInitialized(): Promise<void> {
+		if (this.currentTabId != null) return
+		try {
+			await this.init(this.task || '', {
+				includeInitialTab: true,
+				experimentalIncludeAllTabs: this.experimentalIncludeAllTabs,
+			})
+		} catch (error) {
+			debug('ensureInitialized failed', error)
+		}
+	}
+
 	async openNewTab(url: string, options: { signal?: AbortSignal } = {}): Promise<string> {
 		debug('openNewTab', url)
 
@@ -233,6 +249,10 @@ export class TabsController {
 		}
 
 		this.tabGroupId = result.groupId as number
+
+		// Expose the task group to the background script so it can keep the side
+		// panel scoped to tabs inside this group (other tabs won't expand it).
+		chrome.storage.local.set({ taskGroupId: this.tabGroupId }).catch(() => {})
 
 		await sendMessage({
 			type: 'TAB_CONTROL',
@@ -422,6 +442,8 @@ export class TabsController {
 	dispose() {
 		debug('dispose')
 		this.disposed = true
+		// Release the panel scope so tabs outside the old group can expand it.
+		chrome.storage.local.remove('taskGroupId').catch(() => {})
 	}
 }
 

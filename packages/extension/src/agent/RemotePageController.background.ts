@@ -40,16 +40,15 @@ export function handlePageControlMessage(
 	}
 
 	// proxy to the content script in the frame that owns the element index
-	chrome.tabs
-		.sendMessage(
-			targetTabId,
-			{
-				type: 'PAGE_CONTROL',
-				action,
-				payload,
-			},
-			{ frameId: targetFrameId ?? 0 }
-		)
+	sendMessageToTab(
+		targetTabId,
+		{
+			type: 'PAGE_CONTROL',
+			action,
+			payload,
+		},
+		targetFrameId ?? 0
+	)
 		.then((result) => {
 			sendResponse(result)
 		})
@@ -91,10 +90,10 @@ async function getFramesBrowserState(tabId: number) {
 		let last: any = null
 		for (let i = 0; i < attempts; i++) {
 			try {
-				const state = await chrome.tabs.sendMessage(
+				const state = await sendMessageToTab(
 					tabId,
 					{ type: 'PAGE_CONTROL', action: 'get_browser_state', payload: [] },
-					{ frameId }
+					frameId
 				)
 				if (state && state.success !== false) return state
 				last = state
@@ -110,7 +109,10 @@ async function getFramesBrowserState(tabId: number) {
 		readableFrames.map(async (frame): Promise<FrameState | null> => {
 			const state = await readFrameState(frame.frameId)
 			const failed =
-				!state || state.success === false || state instanceof Error || typeof state?.content !== 'string'
+				!state ||
+				state.success === false ||
+				state instanceof Error ||
+				typeof state?.content !== 'string'
 			if (failed) {
 				return {
 					frameId: frame.frameId,
@@ -222,4 +224,84 @@ function escapeXml(value: string): string {
 		.replaceAll('<', '&lt;')
 		.replaceAll('>', '&gt;')
 		.replaceAll('"', '&quot;')
+}
+
+/* -------------------------------------------------------------------------- */
+/* Content script recovery                                                    */
+/*                                                                            */
+/* After the extension is reloaded, tabs that were already open do not have   */
+/* the content script. Inject it on demand instead of asking the user to      */
+/* refresh every page.                                                        */
+/* -------------------------------------------------------------------------- */
+
+const pendingInjections = new Map<number, Promise<void>>()
+
+function isMissingReceiver(error: unknown): boolean {
+	const message = error instanceof Error ? error.message : String(error)
+	return /Receiving end does not exist|Could not establish connection|message port closed/i.test(
+		message
+	)
+}
+
+function getContentScriptFiles(): string[] {
+	const manifest = chrome.runtime.getManifest()
+	const files = (manifest.content_scripts || []).flatMap((entry) => entry.js || [])
+	return [...new Set(files)]
+}
+
+async function pingContentScript(tabId: number, frameId: number): Promise<boolean> {
+	try {
+		const response = await chrome.tabs.sendMessage(
+			tabId,
+			{ type: 'PAGE_CONTROL', action: 'ping' },
+			{ frameId }
+		)
+		return Boolean((response as { ok?: boolean } | undefined)?.ok)
+	} catch {
+		return false
+	}
+}
+
+async function injectContentScript(tabId: number): Promise<void> {
+	const tab = await chrome.tabs.get(tabId)
+	const url = tab.url || ''
+	if (/^(chrome|edge|brave|opera|vivaldi|devtools|about|view-source|file):/i.test(url)) {
+		throw new Error(`Cannot inject the content script into ${url || 'this page'}`)
+	}
+
+	const files = getContentScriptFiles()
+	if (!files.length) throw new Error('No content script registered in the manifest')
+
+	try {
+		await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files })
+	} catch {
+		// Some frames may be restricted; the top frame is still worth injecting.
+		await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, files })
+	}
+}
+
+async function ensureContentScript(tabId: number, frameId: number): Promise<void> {
+	if (await pingContentScript(tabId, frameId)) return
+
+	const pending = pendingInjections.get(tabId)
+	if (pending) {
+		await pending
+		return
+	}
+
+	const task = injectContentScript(tabId).finally(() => pendingInjections.delete(tabId))
+	pendingInjections.set(tabId, task)
+	await task
+	// Give the freshly injected content script a moment to register its listener.
+	await new Promise((resolve) => setTimeout(resolve, 120))
+}
+
+async function sendMessageToTab(tabId: number, message: unknown, frameId = 0): Promise<any> {
+	try {
+		return await chrome.tabs.sendMessage(tabId, message, { frameId })
+	} catch (error) {
+		if (!isMissingReceiver(error)) throw error
+		await ensureContentScript(tabId, frameId)
+		return chrome.tabs.sendMessage(tabId, message, { frameId })
+	}
 }

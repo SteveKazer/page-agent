@@ -86,8 +86,8 @@ export function SkillsPanel({ skills, onSave, onClose }: SkillsPanelProps) {
 
 			<div className="flex-1 space-y-3 overflow-y-auto p-3">
 				<p className="rounded-lg bg-muted/50 p-2.5 text-[10px] leading-relaxed text-muted-foreground">
-					工作流 = 任务指令 + 执行步骤。点击左侧技能会用「任务指令」发起任务，执行步骤会注入到 Agent
-					系统提示中，指导它按你的流程操作。启用后才会出现在左侧列表。
+					技能是注入到 Agent
+					系统提示的指令文档，用于规范它在特定任务中的做法。启用后会参与任务执行；工作流请在左侧「常用工作流」中单独管理，不会出现在技能库。
 				</p>
 
 				{draft.length === 0 && (
@@ -119,12 +119,6 @@ export function SkillsPanel({ skills, onSave, onClose }: SkillsPanelProps) {
 								<Trash2 className="size-3.5" />
 							</Button>
 						</div>
-						<Input
-							value={skill.task ?? ''}
-							onChange={(e) => updateSkill(skill.id, { task: e.target.value })}
-							className="mt-2 h-8 text-xs"
-							placeholder="任务指令，例如：在百度搜索“关键词”并打开第一条结果"
-						/>
 						<textarea
 							value={skill.content}
 							onChange={(e) => updateSkill(skill.id, { content: e.target.value })}

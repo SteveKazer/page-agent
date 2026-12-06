@@ -3,11 +3,14 @@ import {
 	BrainCircuit,
 	CheckCircle2,
 	ChevronDown,
+	ChevronRight,
 	CircleDashed,
 	Loader2,
 	MessageSquareText,
 	OctagonX,
+	RotateCcw,
 	Square,
+	Trash2,
 } from 'lucide-react'
 
 import { ActivityCard, EventCard } from '@/components/cards'
@@ -22,6 +25,10 @@ interface TaskRunCardProps {
 	expanded: boolean
 	elapsedMs: number
 	onToggle: () => void
+	/** Rerun the task (pinned at the card bottom when provided). */
+	onRerun?: () => void
+	/** Delete / remove the task (pinned at the card bottom when provided). */
+	onDelete?: () => void
 }
 
 function formatElapsed(ms: number): string {
@@ -30,9 +37,12 @@ function formatElapsed(ms: number): string {
 	const hours = Math.floor((total % 86400) / 3600)
 	const minutes = Math.floor((total % 3600) / 60)
 	const seconds = total % 60
-	return [days > 0 ? `${days}天` : null, `${hours}时`, `${minutes}分`, `${seconds}秒`]
-		.filter(Boolean)
-		.join(' ')
+	const parts: string[] = []
+	if (days > 0) parts.push(`${days}天`)
+	if (days > 0 || hours > 0) parts.push(`${hours}时`)
+	if (days > 0 || hours > 0 || minutes > 0) parts.push(`${minutes}分`)
+	parts.push(`${seconds}秒`)
+	return parts.join(' ')
 }
 
 const statusText: Record<AgentStatus, string> = {
@@ -52,6 +62,8 @@ export function TaskRunCard({
 	expanded,
 	elapsedMs,
 	onToggle,
+	onRerun,
+	onDelete,
 }: TaskRunCardProps) {
 	const steps = history.filter((event) => event.type === 'step')
 	const lastStep = steps.at(-1)
@@ -68,6 +80,17 @@ export function TaskRunCard({
 			? lastError.message
 			: ''
 	const finished = status !== 'running' && status !== 'idle'
+	const phase: 'think' | 'plan' | 'act' =
+		activity?.type === 'executing'
+			? 'act'
+			: activity?.type === 'thinking'
+				? steps.length === 0
+					? 'think'
+					: 'plan'
+				: steps.length === 0
+					? 'think'
+					: 'plan'
+	const runningLabel = phase === 'think' ? '思考中' : phase === 'plan' ? '规划中' : '操作页面'
 	const unlimited = !Number.isFinite(maxSteps)
 	const progress =
 		status === 'completed'
@@ -114,7 +137,9 @@ export function TaskRunCard({
 					</div>
 					<div className="min-w-0 flex-1">
 						<div className="flex items-center gap-2">
-							<span className="text-xs font-semibold">{statusText[status]}</span>
+							<span className="text-xs font-semibold">
+								{status === 'running' ? runningLabel : statusText[status]}
+							</span>
 							<span className="text-[10px] text-muted-foreground">
 								{unlimited ? `已执行 ${steps.length} 步` : `${steps.length}/${maxSteps} 步`}
 							</span>
@@ -122,6 +147,42 @@ export function TaskRunCard({
 								已用时 {formatElapsed(elapsedMs)}
 							</span>
 						</div>
+						{status === 'running' && (
+							<div className="mt-1 flex items-center gap-0.5 text-[8px] leading-none">
+								<span
+									className={cn(
+										'rounded px-1 py-0.5',
+										phase === 'think'
+											? 'bg-blue-500/10 font-medium text-blue-500'
+											: 'text-muted-foreground/60'
+									)}
+								>
+									思考
+								</span>
+								<ChevronRight className="size-2.5 text-muted-foreground/30" />
+								<span
+									className={cn(
+										'rounded px-1 py-0.5',
+										phase === 'plan'
+											? 'bg-blue-500/10 font-medium text-blue-500'
+											: 'text-muted-foreground/60'
+									)}
+								>
+									规划
+								</span>
+								<ChevronRight className="size-2.5 text-muted-foreground/30" />
+								<span
+									className={cn(
+										'rounded px-1 py-0.5',
+										phase === 'act'
+											? 'bg-blue-500/10 font-medium text-blue-500'
+											: 'text-muted-foreground/60'
+									)}
+								>
+									操作页面
+								</span>
+							</div>
+						)}
 						<p
 							className={cn(
 								'mt-1 line-clamp-2 text-[11px] leading-relaxed',
@@ -157,7 +218,7 @@ export function TaskRunCard({
 			</button>
 
 			{expanded && (
-				<div className="border-t bg-muted/15 px-3 py-3">
+				<div className="max-h-[50vh] overflow-y-auto border-t bg-muted/15 px-3 py-3">
 					<div className="mb-3 flex items-start gap-2 rounded-xl bg-background/80 p-2.5">
 						<MessageSquareText className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
 						<p className="whitespace-pre-wrap text-[11px] leading-relaxed">{task}</p>
@@ -186,6 +247,31 @@ export function TaskRunCard({
 						<div className="mt-2">
 							<ActivityCard activity={activity} />
 						</div>
+					)}
+				</div>
+			)}
+
+			{(onRerun || onDelete) && (
+				<div className="flex items-center gap-2 border-t border-border/60 px-3 py-2.5">
+					{onRerun && (
+						<button
+							type="button"
+							onClick={onRerun}
+							className="flex cursor-pointer items-center gap-1 rounded-lg border bg-background px-2.5 py-1 text-[10px] text-muted-foreground transition-colors hover:border-blue-500/30 hover:text-foreground"
+						>
+							<RotateCcw className="size-3" />
+							重试
+						</button>
+					)}
+					{onDelete && (
+						<button
+							type="button"
+							onClick={onDelete}
+							className="flex cursor-pointer items-center gap-1 rounded-lg border bg-background px-2.5 py-1 text-[10px] text-muted-foreground transition-colors hover:border-destructive/40 hover:text-destructive"
+						>
+							<Trash2 className="size-3" />
+							删除
+						</button>
 					)}
 				</div>
 			)}

@@ -26,7 +26,7 @@ function sendMessage(message: {
  */
 export class RemotePageController {
 	tabsController: TabsController
-	private indexRanges: Array<{ frameId: number; url: string; start: number; end: number }> = []
+	private indexRanges: { frameId: number; url: string; start: number; end: number }[] = []
 
 	constructor(tabsController: TabsController) {
 		this.tabsController = tabsController
@@ -49,7 +49,8 @@ export class RemotePageController {
 	}
 
 	async getLastUpdateTime(): Promise<number> {
-		if (!this.currentTabId) throw new Error('tabsController not initialized.')
+		if (!this.currentTabId) await this.tabsController.ensureInitialized()
+		if (!this.currentTabId) return 0
 		return sendMessage({
 			type: 'PAGE_CONTROL',
 			action: 'get_last_update_time',
@@ -59,6 +60,7 @@ export class RemotePageController {
 
 	async getBrowserState(): Promise<BrowserState> {
 		let browserState: BrowserState
+		if (!this.currentTabId) await this.tabsController.ensureInitialized()
 		debug('getBrowserState', this.currentTabId)
 
 		const currentUrl = await this.getCurrentUrl()
@@ -78,7 +80,8 @@ export class RemotePageController {
 				action: 'get_frames_browser_state',
 				targetTabId: this.currentTabId,
 			})
-			if (frameState?.success === false) throw new Error(frameState.error || 'Failed to read page frames')
+			if (frameState?.success === false)
+				throw new Error(frameState.error || 'Failed to read page frames')
 			browserState = frameState
 			this.indexRanges = frameState?.indexRanges || []
 		}
@@ -92,6 +95,7 @@ export class RemotePageController {
 	}
 
 	async updateTree(): Promise<void> {
+		if (!this.currentTabId) await this.tabsController.ensureInitialized()
 		if (!this.currentTabId || !isContentScriptAllowed(await this.getCurrentUrl())) {
 			return
 		}
@@ -124,6 +128,13 @@ export class RemotePageController {
 
 	async inputText(...args: any[]): Promise<DomActionReturn> {
 		return this.remoteCallDomAction('input_text', args)
+	}
+
+	async pressEnter(): Promise<DomActionReturn> {
+		const res = await this.remoteCallDomAction('press_enter', [])
+		// Enter commonly submits a form; allow the navigation to start before observing.
+		await new Promise((resolve) => setTimeout(resolve, 1000))
+		return res
 	}
 
 	async selectOption(...args: any[]): Promise<DomActionReturn> {

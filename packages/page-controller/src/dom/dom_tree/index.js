@@ -1631,16 +1631,28 @@ export default (
 		let nodeWasHighlighted = false
 		// Perform visibility, interactivity, and highlighting checks
 		if (node.nodeType === Node.ELEMENT_NODE) {
-			nodeData.isVisible = isElementVisible(node) // isElementVisible uses offsetWidth/Height, which is fine
+			// File inputs are almost always hidden (display:none / 0x0 / opacity:0)
+			// because the visible UI is a custom button that programmatically
+			// triggers them. Left to the normal visibility + top-element filters
+			// they would be dropped, leaving the agent with no index to call
+			// `upload_file` on — so it clicks the button instead, a native file
+			// chooser opens, and automation cannot pick a file ("click does
+			// nothing"). Always index file inputs so `upload_file` can attach
+			// files directly to the real target.
+			const isFileInput =
+				node.tagName.toLowerCase() === 'input' &&
+				(node.getAttribute('type') || '').toLowerCase() === 'file'
+
+			nodeData.isVisible = isElementVisible(node) || isFileInput
 			if (nodeData.isVisible) {
-				nodeData.isTopElement = isTopElement(node)
+				nodeData.isTopElement = isTopElement(node) || isFileInput
 
 				// Special handling for ARIA menu containers - check interactivity even if not top element
 				const role = node.getAttribute('role')
 				const isMenuContainer = role === 'menu' || role === 'menubar' || role === 'listbox'
 
 				if (nodeData.isTopElement || isMenuContainer) {
-					nodeData.isInteractive = isInteractiveElement(node)
+					nodeData.isInteractive = isFileInput ? true : isInteractiveElement(node)
 					// Call the dedicated highlighting function
 					nodeWasHighlighted = handleHighlighting(nodeData, node, parentIframe, isParentHighlighted)
 
@@ -1678,8 +1690,11 @@ export default (
 							if (domElement) nodeData.children.push(domElement)
 						}
 					}
-				} catch (e) {
-					console.warn('Unable to access iframe:', e)
+				} catch {
+					// Cross-origin iframes can't be read (same-origin policy). This is
+					// expected on most sites, so skip them quietly at debug level
+					// instead of emitting a warn + DOMException stack every rebuild.
+					console.debug('[page-agent] skipped an inaccessible iframe (likely cross-origin)')
 				}
 			}
 			// Handle rich text editors and contenteditable elements
